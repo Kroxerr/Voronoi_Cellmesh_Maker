@@ -1,9 +1,9 @@
 // Editor screen: top bar, floating tool bar, painting and point editing, stats, empty state and properties panel.
-import { S, inval, touch, snapshot, undo, redo, emit, onChange, addGroup, groupById, BUILD, PAINT } from '../state';
+import { S, inval, touch, snapshot, undo, redo, emit, onChange, addGroup, groupById, BUILD, LOOK, PAINT } from '../state';
 import { compute } from '../engine';
 import { paintViewport, s2w, renderPNG, UI } from '../render';
 import { buildSVG } from '../exporter';
-import { Stroke, eraseAt, paintPath } from '../brush';
+import { Stroke, eraseAt, paintPath, pushAt, markAt } from '../brush';
 import { saveAs, isDesktop } from '../platform';
 import { clamp } from '../color';
 import { h, icon, toast, popupMenu, MenuItem } from './dom';
@@ -19,9 +19,11 @@ const TOOL_ICONS: Record<string, string> = {
   erase: '<path d="M4.5 15.5l8-8 6 6-5 5h-5z"/><path d="M13.5 18.5H20"/>',
   select: '<path d="M5 3.5l12.5 7-5.3 1.4L9.6 17z"/>',
   add: '<circle cx="12" cy="12" r="2.6"/><path d="M12 3.5v4M12 16.5v4M3.5 12h4M16.5 12h4"/>',
+  push: '<path d="M4 12h11"/><path d="M11 7l5 5-5 5"/><circle cx="19" cy="12" r="1.6"/><path d="M4 7.5h3M4 16.5h3"/>',
+  mark: '<rect x="5" y="5" width="9" height="9" rx="1" transform="rotate(-8 9.5 9.5)"/><path d="M15 15l5 5M17.5 20H20v-2.5"/>',
   pan: '<path d="M8 12V6a1.5 1.5 0 013 0v5V4.5a1.5 1.5 0 013 0V11V6a1.5 1.5 0 013 0v7a6 6 0 01-6 6h-1a6 6 0 01-5-3l-2.5-4a1.4 1.4 0 012.3-1.6z"/>',
 };
-const TOOLS: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['select', 'Select and move', 'V'], ['add', 'Add single point', 'A'], ['pan', 'Hand', 'H']];
+const TOOLS: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['select', 'Select and move', 'V'], ['add', 'Add single point', 'A'], ['pan', 'Hand', 'H']];
 
 export function mountEditor(root: HTMLElement, files: FileOps) {
   root.innerHTML = '';
@@ -44,7 +46,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       exportBtn));
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Tools', 'aria-orientation': 'vertical' });
   TOOLS.forEach(([id, label, key], i) => {
-    if (i === 3) toolbar.append(h('div', { class: 'sep' }));
+    if (i === 4) toolbar.append(h('div', { class: 'sep' }));
     toolbar.append(h('button', { class: 'tool', type: 'button', 'data-tool': id, 'data-tip': `${label}  ${key}`, 'aria-label': `${label} (${key})`, html: `<svg viewBox="0 0 24 24" aria-hidden="true">${TOOL_ICONS[id]}</svg>`, onclick: () => setTool(id) }));
   });
   const hint = h('div', { class: 'hint-bar' });
@@ -106,6 +108,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   /* ---------- tools ---------- */
   function setTool(t: string) {
     S.tool = t;
+    if (t === 'mark' && (!P.mkOn || P.mkPlace === 'random')) { P.mkOn = true; if (P.mkPlace === 'random') P.mkPlace = 'both'; syncInspector(); inval(LOOK); }
     toolbar.querySelectorAll('.tool').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.tool === t)));
     if (t !== 'select' && S.sel.size) S.sel.clear();
     renderHint(); updateChrome(); inval(PAINT, false);
@@ -121,8 +124,16 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       (hint.querySelector('#hb-s') as HTMLInputElement).oninput = (e) => { P.bSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
       (hint.querySelector('#hb-p') as HTMLInputElement).oninput = (e) => { P.bSpacing = +(e.target as HTMLInputElement).value; syncInspector(); };
     } else if (t === 'erase') {
-      hint.innerHTML = `<label>Size <input type="range" id="hb-e" min="10" max="600" value="${P.eraseSize}"></label><span><b>Drag</b> over points to remove them · <b>Shift</b> erases only ${g ? g.name : 'the active colour'}</span>`;
+      hint.innerHTML = `<label>Size <input type="range" id="hb-e" min="10" max="600" value="${P.eraseSize}"></label><label>Strength <input type="range" id="hb-es" min="0" max="100" value="${Math.round(P.eraseStrength * 100)}"><span id="hb-esv">${Math.round(P.eraseStrength * 100)}%</span></label><span><b>Shift</b> erases only ${g ? g.name : 'the active colour'}</span>`;
       (hint.querySelector('#hb-e') as HTMLInputElement).oninput = (e) => { P.eraseSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
+      (hint.querySelector('#hb-es') as HTMLInputElement).oninput = (e) => { P.eraseStrength = +(e.target as HTMLInputElement).value / 100; (hint.querySelector('#hb-esv') as HTMLElement).textContent = Math.round(P.eraseStrength * 100) + '%'; syncInspector(); };
+    } else if (t === 'push') {
+      hint.innerHTML = `<label>Size <input type="range" id="hb-u" min="20" max="800" value="${P.pushSize}"></label><label>Strength <input type="range" id="hb-us" min="5" max="100" value="${Math.round(P.pushStrength * 100)}"></label><span><b>Drag</b> to push points along</span>`;
+      (hint.querySelector('#hb-u') as HTMLInputElement).oninput = (e) => { P.pushSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
+      (hint.querySelector('#hb-us') as HTMLInputElement).oninput = (e) => { P.pushStrength = +(e.target as HTMLInputElement).value / 100; syncInspector(); };
+    } else if (t === 'mark') {
+      hint.innerHTML = `<label>Size <input type="range" id="hb-m" min="4" max="600" value="${P.markSize}"></label><span><b>Drag</b> over points to give them a marker · <b>Alt</b> removes</span>`;
+      (hint.querySelector('#hb-m') as HTMLInputElement).oninput = (e) => { P.markSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
     } else if (t === 'select') hint.innerHTML = '<span><b>Click</b> a point · <b>Shift</b> adds · <b>Drag</b> empty space for a marquee · <b>Drag</b> a selected point to move · <b>Del</b> removes</span>';
     else if (t === 'add') hint.innerHTML = `${chip}<span><b>Click</b> to place a point, keep holding to position it</span>`;
     else hint.innerHTML = '<span><b>Drag</b> to pan · <b>Ctrl</b>+scroll zooms · <b>Shift+1</b> fits the canvas</span>';
@@ -140,9 +151,11 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (t === 'pan') { S.drag = { kind: 'pan', sx, sy, cx: S.cam.x, cy: S.cam.y }; cv.style.cursor = 'grabbing'; return; }
     if (e.button !== 0) return;
     if ((t === 'brush' && e.altKey) || t === 'erase') {
-      snapshot(); const only = e.shiftKey ? S.activeGroup : undefined;
-      S.drag = { kind: 'erase', only }; if (eraseAt(wx, wy, P.eraseSize / 2, only)) inval(BUILD); updateChrome(); return;
+      snapshot(); const only = e.shiftKey ? S.activeGroup : undefined, tested = new Set<number>();
+      S.drag = { kind: 'erase', only, tested }; if (eraseAt(wx, wy, P.eraseSize / 2, P.eraseStrength, tested, only)) inval(BUILD); updateChrome(); return;
     }
+    if (t === 'push') { snapshot(); S.drag = { kind: 'push', lx: wx, ly: wy }; return; }
+    if (t === 'mark') { snapshot(); S.drag = { kind: 'mark', on: !e.altKey }; if (markAt(wx, wy, P.markSize / 2, !e.altKey)) inval(LOOK); return; }
     if (t === 'brush') { snapshot(); S.drag = { kind: 'paint', stroke: new Stroke(wx, wy, pressureOf(e)) }; inval(BUILD); updateChrome(); return; }
     if (t === 'select') {
       const hp = hit(wx, wy);
@@ -159,15 +172,17 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   cv.addEventListener('pointermove', (e) => {
     const [sx, sy] = evPos(e), [wx, wy] = s2w(sx, sy), drag = S.drag;
     S.hover = [wx, wy];
-    if (S.tool === 'brush' || S.tool === 'erase') inval(PAINT, false);
-    if (!drag) { cv.style.cursor = S.spaceDown || S.tool === 'pan' ? 'grab' : S.tool === 'select' && hit(wx, wy) ? 'move' : S.tool === 'add' ? 'crosshair' : S.tool === 'brush' || S.tool === 'erase' ? 'none' : 'default'; return; }
+    if (['brush', 'erase', 'push', 'mark'].includes(S.tool)) inval(PAINT, false);
+    if (!drag) { cv.style.cursor = S.spaceDown || S.tool === 'pan' ? 'grab' : S.tool === 'select' && hit(wx, wy) ? 'move' : S.tool === 'add' ? 'crosshair' : ['brush', 'erase', 'push', 'mark'].includes(S.tool) ? 'none' : 'default'; return; }
     if (drag.kind === 'pan') { S.cam.x = drag.cx + sx - drag.sx; S.cam.y = drag.cy + sy - drag.sy; inval(PAINT, false); }
     else if (drag.kind === 'paint') {
       // coalesced events keep fast strokes smooth
       const evs = (e as any).getCoalescedEvents ? (e as any).getCoalescedEvents() : [e];
       for (const ce of evs.length ? evs : [e]) { const [cx, cy] = evPos(ce), [px, py] = s2w(cx, cy); drag.stroke.to(px, py, pressureOf(ce)); }
       inval(BUILD);
-    } else if (drag.kind === 'erase') { if (eraseAt(wx, wy, P.eraseSize / 2, drag.only)) inval(BUILD); }
+    } else if (drag.kind === 'erase') { if (eraseAt(wx, wy, P.eraseSize / 2, P.eraseStrength, drag.tested, drag.only)) inval(BUILD); }
+    else if (drag.kind === 'push') { if (pushAt(wx, wy, wx - drag.lx, wy - drag.ly, P.pushSize / 2, P.pushStrength)) inval(BUILD); drag.lx = wx; drag.ly = wy; }
+    else if (drag.kind === 'mark') { if (markAt(wx, wy, P.markSize / 2, drag.on)) inval(LOOK); }
     else if (drag.kind === 'move') {
       if (!drag.moved) { snapshot(); drag.moved = true; }
       const dx = wx - drag.wx, dy = wy - drag.wy; drag.wx = wx; drag.wy = wy;
@@ -223,11 +238,14 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (e.shiftKey && e.code === 'Digit1') { fit(); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSel(); return; }
     if (k === 'escape') { S.sel.clear(); emit(); inval(PAINT, false); return; }
-    const map: Record<string, string> = { b: 'brush', e: 'erase', v: 'select', a: 'add', h: 'pan' };
+    const map: Record<string, string> = { b: 'brush', e: 'erase', p: 'push', m: 'mark', v: 'select', a: 'add', h: 'pan' };
     if (map[k]) { setTool(map[k]); return; }
     if (k === '[' || k === ']') {
       const f = k === '[' ? 0.85 : 1.18;
-      if (S.tool === 'erase') P.eraseSize = clamp(Math.round(P.eraseSize * f), 10, 600); else P.bSize = clamp(Math.round(P.bSize * f), 10, 800);
+      if (S.tool === 'erase') P.eraseSize = clamp(Math.round(P.eraseSize * f), 10, 600);
+      else if (S.tool === 'push') P.pushSize = clamp(Math.round(P.pushSize * f), 20, 800);
+      else if (S.tool === 'mark') P.markSize = clamp(Math.round(P.markSize * f), 4, 600);
+      else P.bSize = clamp(Math.round(P.bSize * f), 10, 800);
       syncInspector(); renderHint(); inval(PAINT, false);
     }
     // 1–9 pick a colour group

@@ -1,5 +1,6 @@
 // Canvas drawing: the artwork (shared by viewport and PNG export) and editor overlays.
 import { S, groupById } from './state';
+import { drawMarkers } from './markers';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -29,6 +30,7 @@ function drawArt(g: CanvasRenderingContext2D) {
     g.restore();
   }
   if (P.cOrder === 'below') { drawCircles(g); drawLines(g); } else { drawLines(g); drawCircles(g); }
+  drawMarkers(g);
 }
 
 /** Background + artwork, in world space, clipped to the canvas. */
@@ -63,9 +65,10 @@ export function paintViewport(ctx: CanvasRenderingContext2D) {
     ctx.fillStyle = 'rgba(13,153,255,.08)'; ctx.strokeStyle = UI.accent; ctx.lineWidth = 1;
     ctx.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.strokeRect(a[0] + 0.5, a[1] + 0.5, b[0] - a[0], b[1] - a[1]);
   }
-  if ((S.tool === 'brush' || S.tool === 'erase') && S.hover) {
-    const [sx, sy] = w2s(S.hover[0], S.hover[1]), r = ((S.tool === 'brush' ? (P.bMode === 'line' ? Math.max(P.bSize * P.bVar, 8) : P.bSize) : P.eraseSize) / 2) * cam.s;
-    const col = S.tool === 'brush' ? groupById(S.activeGroup)?.color || UI.accent : UI.s6;
+  if (['brush', 'erase', 'push', 'mark'].includes(S.tool) && S.hover) {
+    const size = S.tool === 'brush' ? (P.bMode === 'line' ? Math.max(P.bSize * P.bVar, 8) : P.bSize) : S.tool === 'erase' ? P.eraseSize : S.tool === 'push' ? P.pushSize : P.markSize;
+    const [sx, sy] = w2s(S.hover[0], S.hover[1]), r = (size / 2) * cam.s;
+    const col = S.tool === 'brush' ? groupById(S.activeGroup)?.color || UI.accent : S.tool === 'erase' ? UI.s6 : S.tool === 'mark' ? UI.s5 : UI.accent;
     ctx.beginPath(); ctx.arc(sx, sy, Math.max(r, 3), 0, TAU);
     ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 3; ctx.stroke();
     ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();

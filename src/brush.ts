@@ -58,11 +58,38 @@ export class Stroke {
   }
 }
 
-/** Remove points within the eraser radius. Returns how many were removed. */
-export function eraseAt(x: number, y: number, r: number, onlyGroup?: number) {
+/**
+ * Remove points within the eraser radius. With strength below 1, each point under the eraser gets one
+ * chance per stroke (tracked in `tested`) to be removed, so dragging thins an area instead of clearing it.
+ */
+export function eraseAt(x: number, y: number, r: number, strength: number, tested: Set<number>, onlyGroup?: number) {
   const n = S.points.length;
-  S.points = S.points.filter((p) => (p.x - x) ** 2 + (p.y - y) ** 2 > r * r || (onlyGroup != null && p.g !== onlyGroup));
+  S.points = S.points.filter((p) => {
+    if ((p.x - x) ** 2 + (p.y - y) ** 2 > r * r || (onlyGroup != null && p.g !== onlyGroup)) return true;
+    if (strength >= 1) return false;
+    if (tested.has(p.id)) return true;
+    tested.add(p.id);
+    return Math.random() >= strength;
+  });
   return n - S.points.length;
+}
+
+/** Push points under the brush along the drag direction, strongest in the middle. */
+export function pushAt(x: number, y: number, dx: number, dy: number, r: number, strength: number) {
+  const P = S.P; let moved = 0;
+  for (const p of S.points) {
+    const d2 = (p.x - x) ** 2 + (p.y - y) ** 2; if (d2 > r * r) continue;
+    const w = (1 - d2 / (r * r)) ** 2 * strength;
+    p.x = Math.max(0, Math.min(P.W, p.x + dx * w)); p.y = Math.max(0, Math.min(P.H, p.y + dy * w)); moved++;
+  }
+  return moved;
+}
+
+/** Mark (or unmark) points under the brush for the markers layer. */
+export function markAt(x: number, y: number, r: number, on: boolean) {
+  let changed = 0;
+  for (const p of S.points) if ((p.x - x) ** 2 + (p.y - y) ** 2 <= r * r && !!p.m !== on) { p.m = on ? 1 : 0; changed++; }
+  return changed;
 }
 
 /** Paint a stroke along a list of positions (used for the example). */

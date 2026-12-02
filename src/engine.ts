@@ -3,6 +3,7 @@ import { buildGraph } from './core/graph';
 import { S, BUILD, LOOK, groupById } from './state';
 import { gradLUT, hexRGB, rgbHex, q4, clamp } from './color';
 import { offsetPoly, cellOps, opsToPath } from './geom';
+import { packRadii } from './core/pack';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -22,6 +23,7 @@ function computeBuild() {
 }
 
 /* ================= LOOK ================= */
+const hash01 = (v: number) => { let h = Math.imul((v | 0) ^ 0x9e3779b9, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
 const groupRGB = (gid: number) => hexRGB(groupById(gid)?.color || '#888888');
 const hexOf = (c: number[]) => rgbHex(q4(c[0]), q4(c[1]), q4(c[2]));
 
@@ -53,7 +55,15 @@ function computeLook() {
     let avgDeg = 0; for (let i = 0; i < n; i++) avgDeg += deg[i]; avgDeg = avgDeg / n || 1;
     // isolated points have a far nearest neighbour; cap so they don't get giant circles
     const sortedNN = Array.from(nn as Float64Array).filter((v) => v > 0).sort((x, y) => x - y), cap = (sortedNN[sortedNN.length >> 1] || P.cSize * 2) * 2;
+    let packed: Float64Array | null = null;
+    if (P.cSizeMode === 'pack') {
+      const rate = new Float64Array(n);
+      for (let i = 0; i < n; i++) rate[i] = Math.max(0.15, 1 + P.cGrowVar * (pts[i].r * 2 - 1));
+      packed = packRadii(X, Y, graph.del, P.cGap, rate, P.cMaxR > 0 ? P.cMaxR : Infinity);
+      if (n === 1) packed[0] = P.cMaxR || P.cSize;
+    }
     for (let i = 0; i < n; i++) {
+      if (packed) { if (packed[i] > 0.05) circles.push({ x: X[i], y: Y[i], r: packed[i], c: hexOf(colorFor(P.cColorMode, P.cColor, i)) }); continue; }
       let r = P.cSizeMode === 'fit' ? Math.min(nn[i] || cap, cap) * 0.5 * P.cFit : P.cSizeMode === 'degree' ? P.cSize * Math.sqrt(Math.max(deg[i], 0.5) / avgDeg) : P.cSize;
       r *= 1 + P.cVar * (pts[i].r * 2 - 1);
       if (r <= 0.05) continue;
@@ -108,7 +118,18 @@ function computeLook() {
     for (const it of items) { if (it[0] === 'o') opsToPath(it[1], p); else { p.moveTo(it[1], it[2]); p.lineTo(it[3], it[4]); } }
     linePaths.push([c, dash === '1', p]);
   }
-  S.L = { circles, circleGroups, faceItems, faceGroups, lineItems, linePaths, styled };
+  /* markers: painted ones, a seeded random share, or both; numbered by vertex order */
+  const markers: { x: number; y: number; rot: number; num: number }[] = [];
+  if (P.mkOn && n) {
+    const order = new Map<number, number>(); S.points.forEach((p, i) => order.set(p.id, i + 1));
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], rnd = hash01(p.id * 2654435761 + P.seed * 97);
+      const on = (P.mkPlace !== 'random' && p.m) || (P.mkPlace !== 'painted' && rnd < P.mkDensity);
+      if (!on) continue;
+      markers.push({ x: X[i], y: Y[i], rot: (hash01(p.id * 40503 + 7) * 2 - 1) * P.mkRot, num: order.get(p.id) || i + 1 });
+    }
+  }
+  S.L = { circles, circleGroups, faceItems, faceGroups, lineItems, linePaths, styled, markers };
 }
 
 /** Run whatever the dirty level requires. Returns the level that ran (0 = nothing). */

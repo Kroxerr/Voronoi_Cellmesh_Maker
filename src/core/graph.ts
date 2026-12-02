@@ -26,6 +26,7 @@ export interface Graph {
   deg: Uint16Array;                       // drawn edges per point
   islands: number;
   counts: number[];                       // faces with 3, 4, 5 sides
+  del: number[];                          // every Delaunay edge (flat pairs), for neighbour lookups
 }
 
 function rng(seed: number) {
@@ -62,7 +63,7 @@ function minAngle(X: ArrayLike<number>, Y: ArrayLike<number>, a: number, b: numb
 
 export function buildGraph(px: Float64Array, py: Float64Array, grp: Int32Array, o: GraphOpts): Graph {
   const n = px.length;
-  const empty: Graph = { X: px.slice(), Y: py.slice(), faces: [], edges: [], edgeKind: new Uint8Array(0), nn: new Float64Array(n), deg: new Uint16Array(n), islands: n, counts: [0, 0, 0] };
+  const empty: Graph = { X: px.slice(), Y: py.slice(), faces: [], edges: [], edgeKind: new Uint8Array(0), nn: new Float64Array(n), deg: new Uint16Array(n), islands: n, counts: [0, 0, 0], del: [] };
   if (n < 2) return empty;
   const coords = new Float64Array(n * 2); for (let i = 0; i < n; i++) { coords[2 * i] = px[i]; coords[2 * i + 1] = py[i]; }
   const del = new Delaunay(coords), T = del.triangles, HE = del.halfedges;
@@ -170,5 +171,5 @@ export function buildGraph(px: Float64Array, py: Float64Array, grp: Int32Array, 
     }
   }
   const counts = [0, 0, 0]; for (const F of outFaces) counts[Math.min(F.length, 5) - 3]++;
-  return { X, Y, faces: outFaces, edges, edgeKind: Uint8Array.from(kind), nn, deg, islands, counts };
+  return { X, Y, faces: outFaces, edges, edgeKind: Uint8Array.from(kind), nn, deg, islands, counts, del: all };
 }

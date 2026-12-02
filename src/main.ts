@@ -1,7 +1,8 @@
 // App shell: switches between the start screen and the editor, and owns file operations.
 import '@fontsource-variable/inter';
 import './styles.css';
-import { S, resetDocument, emit, onChange } from './state';
+import { S, resetDocument, emit, onChange, inval, LOOK } from './state';
+import { restoreFont } from './markers';
 import { mountStart, NewCanvas } from './ui/start';
 import { mountEditor, FileOps } from './ui/editor';
 import { modal, toast } from './ui/dom';
@@ -101,5 +102,8 @@ window.addEventListener('drop', async (e) => {
   const f = e.dataTransfer?.files?.[0]; if (!f || !/\.cellmesh$/i.test(f.name)) return;
   if (await confirmDiscard()) loadProject(await f.text(), null, f.name).catch((err) => toast(err.message, true));
 });
+
+// bring back the label font remembered in this browser
+restoreFont().then((ok) => { if (ok) { inval(LOOK, false); A.syncInspector?.(); } });
 
 showStart();

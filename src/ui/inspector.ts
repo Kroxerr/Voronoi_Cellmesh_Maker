@@ -3,6 +3,8 @@ import { S, inval, touch, emit, snapshot, addGroup, BUILD, LOOK, PAINT } from '.
 import { clamp } from '../color';
 import { h, icon, toast } from './dom';
 import { gradientEditor } from './gradient';
+import { labelFont, useFontFile, forgetFont, parseSvg } from '../markers';
+import { pickFile } from '../platform';
 import { A } from './actions';
 
 const P: any = S.P;
@@ -16,6 +18,7 @@ export const PRESETS: { name: string; tip: string; set: Record<string, any> }[] 
   { name: 'Wire', tip: 'White wireframe on blue', set: { bg: '#2b22d8', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#ffffff', lWidth: 1.6, lAlpha: 0.95, cOn: false, fFill: 'none', round: 0, inset: 0 } },
   { name: 'Network', tip: 'Wireframe with nodes and bridges between clusters', set: { bg: '#2b22d8', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#ffffff', lWidth: 1.4, lAlpha: 0.95, cOn: true, cSizeMode: 'fixed', cSize: 4, cVar: 0, cColorMode: 'solid', cColor: '#ffffff', cAlpha: 1, cBlend: 'source-over', cRing: 0, cOrder: 'above', fFill: 'none', round: 0, inset: 0, bridges: true } },
   { name: 'Nodes', tip: 'Coloured circles on every point, thin white mesh on black', set: { bg: '#000000', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#ffffff', lWidth: 1.2, lAlpha: 0.85, cOn: true, cSizeMode: 'fit', cFit: 0.95, cVar: 0.4, cColorMode: 'group', cAlpha: 0.92, cBlend: 'source-over', cRing: 0, cOrder: 'below', fFill: 'none', round: 0, inset: 0 } },
+  { name: 'Packed', tip: 'Circles grow until they touch, with a small gap', set: { bg: '#000000', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#ffffff', lWidth: 1, lAlpha: 0.7, cOn: true, cSizeMode: 'pack', cGap: 4, cGrowVar: 0.35, cMaxR: 0, cColorMode: 'group', cAlpha: 1, cBlend: 'source-over', cRing: 0, cOrder: 'below', fFill: 'none', round: 0, inset: 0 } },
   { name: 'Cells', tip: 'Filled faces with rounded corners and gaps', set: { bg: '#ffffff', transparent: false, lOn: false, cOn: false, fFill: 'group', fAlpha: 1, round: 0.55, roundMax: 60, inset: 6 } },
   { name: 'Ink', tip: 'Black lines and dots on white', set: { bg: '#ffffff', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#1e1e1e', lWidth: 1.25, lAlpha: 1, cOn: true, cSizeMode: 'fixed', cSize: 3, cVar: 0, cColorMode: 'solid', cColor: '#1e1e1e', cAlpha: 1, cBlend: 'source-over', cRing: 0, cOrder: 'above', fFill: 'none', round: 0, inset: 0 } },
 ];
@@ -32,13 +35,16 @@ const SCHEMA: { id: string; title: string; closed?: boolean; items: Item[] }[] =
     { t: 'check', k: 'transparent', label: 'Transparent background', dirty: PT },
   ] },
   { id: 'groups', title: 'Colours', items: [{ t: 'groups' }] },
-  { id: 'brush', title: 'Brush', items: [
+  { id: 'brush', title: 'Brushes', items: [
     { t: 'seg', k: 'bMode', opts: [['scatter', 'Scatter'], ['line', 'Line']], after: () => A.refreshHint() },
     { t: 'range', k: 'bSize', label: 'Size', min: 10, max: 800, step: 1, title: 'Brush diameter. [ and ] change it while painting.', after: () => A.refreshHint() },
     { t: 'range', k: 'bSpacing', label: 'Spacing', min: 4, max: 200, step: 1, title: 'Minimum distance between points.', after: () => A.refreshHint() },
     { t: 'range', k: 'bVar', label: 'Variation', min: 0, max: 1, step: 0.01, pct: true, title: 'Uneven spacing in Scatter, sideways wobble in Line.' },
     { t: 'check', k: 'bPressure', label: 'Pen pressure sets brush size' },
-    { t: 'range', k: 'eraseSize', label: 'Eraser', min: 10, max: 600, step: 1 },
+    { t: 'range', k: 'eraseSize', label: 'Eraser size', min: 10, max: 600, step: 1 },
+    { t: 'range', k: 'eraseStrength', label: 'Eraser strength', min: 0, max: 1, step: 0.01, pct: true, title: 'Share of the points under the eraser that a stroke removes. 100 clears the area, lower values thin it out.' },
+    { t: 'range', k: 'pushSize', label: 'Push size', min: 20, max: 800, step: 1 },
+    { t: 'range', k: 'pushStrength', label: 'Push strength', min: 0.05, max: 1, step: 0.01, pct: true },
     { t: 'buttons', items: [['Try an example', () => A.example()], ['Clear all points', () => A.clearPoints()]] },
   ] },
   { id: 'looks', title: 'Looks', items: [{ t: 'presets' }] },
@@ -57,10 +63,13 @@ const SCHEMA: { id: string; title: string; closed?: boolean; items: Item[] }[] =
   ] },
   { id: 'circles', title: 'Circles', items: [
     { t: 'check', k: 'cOn', label: 'Circles on points', dirty: LK },
-    { t: 'seg', k: 'cSizeMode', opts: [['fit', 'Fit spacing'], ['fixed', 'Fixed'], ['degree', 'By links']], dirty: LK, show: () => P.cOn },
+    { t: 'select', k: 'cSizeMode', label: 'Size', opts: [['pack', 'Grow until touching'], ['fit', 'Fit to spacing'], ['fixed', 'Fixed'], ['degree', 'By number of links']], dirty: LK, show: () => P.cOn },
+    { t: 'range', k: 'cGap', label: 'Gap', min: 0, max: 60, step: 0.5, dirty: LK, show: () => P.cOn && P.cSizeMode === 'pack', title: 'Minimum space left between touching circles.' },
+    { t: 'range', k: 'cGrowVar', label: 'Growth variation', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.cOn && P.cSizeMode === 'pack', title: 'Circles grow at different speeds, so sizes vary more. 0 grows them all equally.' },
+    { t: 'range', k: 'cMaxR', label: 'Max radius', min: 0, max: 400, step: 1, dirty: LK, show: () => P.cOn && P.cSizeMode === 'pack', title: '0 means no limit.' },
     { t: 'range', k: 'cFit', label: 'Fill', min: 0.05, max: 2, step: 0.01, pct: true, dirty: LK, show: () => P.cOn && P.cSizeMode === 'fit', title: '100 makes neighbouring circles touch.' },
     { t: 'range', k: 'cSize', label: 'Radius', min: 0.5, max: 120, step: 0.5, dirty: LK, show: () => P.cOn && P.cSizeMode !== 'fit' },
-    { t: 'range', k: 'cVar', label: 'Size variation', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.cOn },
+    { t: 'range', k: 'cVar', label: 'Size variation', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.cOn && P.cSizeMode !== 'pack' },
     { t: 'select', k: 'cColorMode', label: 'Colour', opts: COLOR_MODES, dirty: LK, show: () => P.cOn },
     { t: 'color', k: 'cColor', label: 'Fill', dirty: LK, show: () => P.cOn && P.cColorMode === 'solid' },
     { t: 'range', k: 'cAlpha', label: 'Opacity', min: 0, max: 1, step: 0.01, pct: true, dirty: PT, show: () => P.cOn },
@@ -84,6 +93,26 @@ const SCHEMA: { id: string; title: string; closed?: boolean; items: Item[] }[] =
     { t: 'range', k: 'roundMax', label: 'Max corner', min: 1, max: 300, step: 1, dirty: LK, show: () => P.round > 0 },
     { t: 'range', k: 'inset', label: 'Gap', min: 0, max: 60, step: 0.5, dirty: LK },
     { t: 'note', html: 'With rounding or a gap, lines follow each face’s outline.', show: () => styled() && P.lOn },
+  ] },
+  { id: 'markers', title: 'Markers', items: [
+    { t: 'check', k: 'mkOn', label: 'Markers on vertices', dirty: LK },
+    { t: 'select', k: 'mkPlace', label: 'Placement', opts: [['painted', 'Painted'], ['random', 'Random'], ['both', 'Painted + random']], dirty: LK, show: () => P.mkOn },
+    { t: 'range', k: 'mkDensity', label: 'Density', min: 0, max: 1, step: 0.005, pct: true, dirty: LK, show: () => P.mkOn && P.mkPlace !== 'painted', title: 'Share of vertices that get a marker. Seed (in Mesh) changes which ones.' },
+    { t: 'buttons', items: [['Marker brush', () => A.setTool('mark')], ['Clear painted', () => { if (!S.points.some((p) => p.m)) return; snapshot(); S.points.forEach((p) => (p.m = 0)); inval(LOOK); touch(); }]], show: () => P.mkOn && P.mkPlace !== 'random' },
+    { t: 'select', k: 'mkShape', label: 'Shape', opts: [['square', 'Square'], ['rounded', 'Rounded square'], ['circle', 'Circle'], ['diamond', 'Diamond'], ['hexagon', 'Hexagon'], ['triangle', 'Triangle'], ['custom', 'Custom SVG…']], dirty: LK, show: () => P.mkOn, after: () => { if (P.mkShape === 'custom' && !S.markShape) pickMarkShape(); } },
+    { t: 'markshape', show: () => P.mkOn && P.mkShape === 'custom' },
+    { t: 'range', k: 'mkSize', label: 'Size', min: 4, max: 200, step: 1, dirty: PT, show: () => P.mkOn },
+    { t: 'range', k: 'mkRot', label: 'Tilt', min: 0, max: 45, step: 1, unit: '°', dirty: LK, show: () => P.mkOn, title: 'Random rotation up to this angle.' },
+    { t: 'check', k: 'mkFill', label: 'Fill', dirty: PT, show: () => P.mkOn },
+    { t: 'color', k: 'mkFillColor', label: 'Fill colour', dirty: PT, show: () => P.mkOn && P.mkFill },
+    { t: 'range', k: 'mkStroke', label: 'Outline', min: 0, max: 8, step: 0.25, dirty: PT, show: () => P.mkOn },
+    { t: 'color', k: 'mkStrokeColor', label: 'Outline colour', dirty: PT, show: () => P.mkOn && P.mkStroke > 0 },
+    { t: 'check', k: 'mkNum', label: 'Vertex numbers', dirty: PT, show: () => P.mkOn },
+    { t: 'color', k: 'mkNumColor', label: 'Number colour', dirty: PT, show: () => P.mkOn && P.mkNum },
+    { t: 'range', k: 'mkNumSize', label: 'Number size', min: 0.1, max: 1.5, step: 0.01, pct: true, dirty: PT, show: () => P.mkOn && P.mkNum },
+    { t: 'range', k: 'mkWeight', label: 'Weight', min: 100, max: 1000, step: 10, dirty: PT, show: () => P.mkOn && P.mkNum },
+    { t: 'check', k: 'mkRotateNum', label: 'Numbers tilt with the shape', dirty: PT, show: () => P.mkOn && P.mkNum },
+    { t: 'font', show: () => P.mkOn && P.mkNum },
   ] },
   { id: 'gradient', title: 'Gradient', items: [
     { t: 'note', html: 'Set a <b>Colour</b> above to <b>Gradient</b> to use this.', show: () => !usesGrad() },
@@ -132,6 +161,38 @@ function colorCtl(it: Item, id: string, onChange: () => void) {
   hx.onchange = () => { const v = '#' + hx.value.replace('#', ''); if (/^#[0-9a-f]{6}$/i.test(v)) { P[it.k] = v.toLowerCase(); c.value = P[it.k]; onChange(); } else hx.value = P[it.k].slice(1); };
   binds.push(() => { c.value = P[it.k]; hx.value = P[it.k].slice(1); });
   return h('div', { class: 'row' }, h('label', { class: 'lbl', for: id }, it.label), h('div', { class: 'swatch-inp' }, c, hx));
+}
+
+/* ---------- marker font and custom shape ---------- */
+async function pickMarkShape() {
+  const f = await pickFile([{ name: 'SVG shape', extensions: ['svg'] }], 'text');
+  if (!f) { if (!S.markShape) { P.mkShape = 'square'; syncInspector(); } return; }
+  const s = parseSvg(f.text!, f.name);
+  if (!s) { toast('No filled shapes found in that SVG. Convert strokes and text to outlines first.', true); return; }
+  S.markShape = s; P.mkShape = 'custom'; syncInspector(); inval(LOOK); touch();
+}
+function markShapeCtl() {
+  const note = h('p', { class: 'hint' });
+  binds.push(() => { note.innerHTML = S.markShape ? `Using <b>${S.markShape.name}</b>.` : 'Choose an SVG with a filled shape.'; });
+  return h('div', { class: 'groups-wrap' }, h('div', { class: 'btns' }, h('button', { class: 'btn', type: 'button', onclick: pickMarkShape }, 'Choose SVG…')), note);
+}
+function fontCtl() {
+  const name = h('span', { class: 'font-name' });
+  const remove = h('button', { class: 'btn', type: 'button', onclick: async () => { await forgetFont(); syncInspector(); inval(PAINT); } }, 'Remove');
+  const load = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    try {
+      const f = await pickFile([{ name: 'Font', extensions: ['ttf', 'otf', 'woff', 'woff2'] }], 'dataurl');
+      if (!f) return;
+      const buf = await (await fetch(f.dataUrl!)).arrayBuffer();
+      await useFontFile(buf, f.name);
+      syncInspector(); inval(PAINT); toast(`Numbers now use ${labelFont.name}`);
+    } catch { toast('That file could not be loaded as a font.', true); }
+  } }, 'Load font…');
+  binds.push(() => { name.textContent = labelFont.loaded ? labelFont.name : 'Inter (built in)'; remove.hidden = !labelFont.loaded; });
+  return h('div', { class: 'groups-wrap' },
+    h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Font'), name),
+    h('div', { class: 'btns' }, load, remove),
+    h('p', { class: 'hint' }, 'The font stays in this browser only and is never uploaded. SVG exports name the font, so install it to see it in Illustrator or Figma.'));
 }
 
 /* ---------- colour groups ---------- */
@@ -199,6 +260,8 @@ export function buildInspector(root: HTMLElement) {
         node = h('label', { class: 'check', title: it.title || '' }, c, it.label);
       } else if (it.t === 'gradient') node = gradientEditor((f) => binds.push(f));
       else if (it.t === 'groups') node = groupsCtl();
+      else if (it.t === 'font') node = fontCtl();
+      else if (it.t === 'markshape') node = markShapeCtl();
       else if (it.t === 'presets') node = h('div', { class: 'presets-row' }, ...PRESETS.map((p, i) => h('button', { class: 'btn', type: 'button', title: p.tip, onclick: () => applyPreset(i) }, p.name)));
       else if (it.t === 'buttons') node = h('div', { class: 'btns' }, ...it.items.map(([l, fn, cls]: any[]) => h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: fn }, l)));
       else if (it.t === 'size') {

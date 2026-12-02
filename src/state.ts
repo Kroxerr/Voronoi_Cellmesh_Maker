@@ -4,7 +4,7 @@
 export const PAINT = 1, LOOK = 2, BUILD = 3;
 
 /** A painted point: position, colour group, and a random seed `r` used for size variation. */
-export interface Pt { x: number; y: number; id: number; g: number; r: number }
+export interface Pt { x: number; y: number; id: number; g: number; r: number; m?: number }
 export interface Group { id: number; name: string; color: string; visible: boolean }
 
 export const GROUP_COLORS = ['#1f45e6', '#e83c9e', '#0f7a33', '#ef4a5c', '#8a6414', '#ff5a1f', '#00a3c4', '#7b3fe4', '#1e1e1e', '#ffffff'];
@@ -13,16 +13,21 @@ export const DEFAULTS = {
   W: 1920, H: 1080,
   bg: '#ffffff', transparent: false,
   // brush
-  bMode: 'scatter', bSize: 90, bSpacing: 34, bVar: 0.35, bPressure: true, eraseSize: 60,
+  bMode: 'scatter', bSize: 90, bSpacing: 34, bVar: 0.35, bPressure: true, eraseSize: 60, eraseStrength: 1,
+  pushSize: 160, pushStrength: 0.6, markSize: 80,
   // mesh
   reach: 1.9, maxEdge: 0, sliver: 14, crossGroups: true, loose: true, bridges: false, bridgeReach: 6,
   quadAmt: 0.6, pentAmt: 0.2, mergeChaos: 0.2, seed: 7, relax: 0,
   // circles
-  cOn: true, cSizeMode: 'fit', cSize: 10, cFit: 0.75, cVar: 0.35, cColorMode: 'group', cColor: '#1e1e1e', cAlpha: 0.9, cBlend: 'source-over', cRing: 0, cOrder: 'below',
+  cOn: true, cSizeMode: 'fit', cSize: 10, cFit: 0.75, cVar: 0.35, cGap: 4, cMaxR: 0, cGrowVar: 0.3, cColorMode: 'group', cColor: '#1e1e1e', cAlpha: 0.9, cBlend: 'source-over', cRing: 0, cOrder: 'below',
   // lines
   lOn: true, lColorMode: 'solid', lColor: '#1e1e1e', lWidth: 1.25, lAlpha: 1, lBridgeDash: true,
   // faces
   fFill: 'none', fColor: '#e8ebf0', fAlpha: 0.9, round: 0, roundMax: 60, inset: 0,
+  // markers (shapes with vertex numbers on top)
+  mkOn: false, mkPlace: 'painted', mkDensity: 0.08, mkShape: 'square', mkSize: 34, mkRot: 10,
+  mkFill: true, mkFillColor: '#a9d8ff', mkStroke: 0, mkStrokeColor: '#1e1e1e',
+  mkNum: true, mkNumColor: '#1e1e1e', mkNumSize: 0.5, mkWeight: 400, mkRotateNum: true,
   // gradient used by the gradient colour modes
   grad: [{ p: 0, c: '#1f45e6' }, { p: 0.5, c: '#e83c9e' }, { p: 1, c: '#ff5a1f' }],
   steps: 0, gradSrc: 'x',
@@ -46,6 +51,7 @@ export const S = {
   dirty: BUILD,
   G: null as any, // graph + index mapping
   L: null as any, // look: colours and paths
+  markShape: null as any, // custom SVG marker shape
   stats: { points: 0, faces: 0, counts: [0, 0, 0], edges: 0, islands: 0, ms: 0 },
   // document
   name: 'Untitled',
@@ -100,7 +106,7 @@ export function addGroup() {
 export function resetDocument(over: Partial<Settings> & { name?: string }) {
   const { name, ...rest } = over as any;
   Object.assign(S.P, clone(DEFAULTS), rest);
-  S.points = []; S.groups = newGroups(); S.activeGroup = 1; S.sel.clear(); S.undo.length = 0; S.redo.length = 0; S.nextId = 1;
+  S.points = []; S.groups = newGroups(); S.activeGroup = 1; S.markShape = null; S.sel.clear(); S.undo.length = 0; S.redo.length = 0; S.nextId = 1;
   S.name = name || 'Untitled'; S.filePath = null; S.modified = false;
   S.dirty = BUILD;
 }

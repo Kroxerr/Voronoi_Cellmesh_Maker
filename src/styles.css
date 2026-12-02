@@ -251,3 +251,5 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 .hint-bar .seg button { height: 22px; padding: 0 8px; }
 .empty-card { pointer-events: none; }
 .empty-card button { pointer-events: auto; }
+
+.font-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

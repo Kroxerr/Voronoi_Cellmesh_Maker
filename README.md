@@ -22,9 +22,11 @@ Run the **Build Windows app (optional)** workflow from the Actions tab; the inst
 - Colour groups: pick a colour before painting each area; hide, rename, recolour or move selected points between colours
 - The mesh only grows where you paint: points connect to nearby neighbours (**Reach**), thin triangles are cut, and triangles merge into quads and pentagons, so faces are always 3, 4 or 5-sided
 - Optional bridges join separate clusters
-- Circles on every point: fit to spacing, fixed or sized by links, coloured by group, single colour or gradient, with blend modes
+- Eraser with strength (thins an area instead of clearing it) and a push tool that drags points along
+- Circles on every point: grow until touching (with a minimum gap), fit to spacing, fixed or sized by links; coloured by group, single colour or gradient, with blend modes
+- Markers on vertices: painted with the marker brush or scattered at random, as squares, circles, other shapes or a custom SVG, filled or outlined, with optional vertex numbers in a font you load (kept in your browser only, never uploaded)
 - Lines and filled faces, with corner rounding and gaps on faces
-- Looks: Wire, Network, Nodes, Cells, Ink
+- Looks: Wire, Network, Nodes, Packed, Cells, Ink
 - Export SVG (layered) and PNG; save and open `.cellmesh` projects
 - Runs in the browser; optional Windows desktop build
 

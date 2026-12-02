@@ -1,6 +1,7 @@
 // SVG export: background, faces, lines and circles as separate, named layers.
 import { S } from './state';
 import { opsToD } from './geom';
+import { markersSVG } from './markers';
 
 const P = S.P;
 const BLEND_CSS: Record<string, string> = { 'source-over': '', screen: 'screen', multiply: 'multiply', lighter: 'plus-lighter', overlay: 'overlay' };
@@ -36,6 +37,7 @@ export function buildSVG() {
     out.push('</g>');
   };
   if (P.cOrder === 'below') { circles(); lines(); } else { lines(); circles(); }
+  const mk = markersSVG(f); if (mk) out.push(mk);
   out.push('</svg>');
   return out.join('\n');
 }
