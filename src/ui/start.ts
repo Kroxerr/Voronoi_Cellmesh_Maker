@@ -50,14 +50,15 @@ export function mountStart(root: HTMLElement, on: { create: (c: NewCanvas) => vo
   const rec = recents();
   const side = h('aside', { class: 'start-side' },
     h('button', { class: 'btn block lg', type: 'button', onclick: on.open, html: `${icon('folder')}<span>Open project…</span>` }),
-    h('h2', {}, 'Recent'),
-    rec.length
-      ? h('div', { class: 'recent' }, ...rec.map((r) => h('button', { type: 'button', title: r.path, onclick: () => on.openRecent(r) }, h('span', { class: 'rn' }, r.name), h('span', { class: 'rs' }, ago(r.when)), h('span', { class: 'rd' }, `${r.w} × ${r.h} · ${r.path}`))))
-      : h('p', { class: 'empty-note' }, isDesktop() ? 'Projects you save or open appear here.' : 'Recent projects appear here in the desktop app.'));
+    ...(isDesktop()
+      ? [h('h2', {}, 'Recent'), rec.length
+        ? h('div', { class: 'recent' }, ...rec.map((r) => h('button', { type: 'button', title: r.path, onclick: () => on.openRecent(r) }, h('span', { class: 'rn' }, r.name), h('span', { class: 'rs' }, ago(r.when)), h('span', { class: 'rd' }, `${r.w} × ${r.h} · ${r.path}`))))
+        : h('p', { class: 'empty-note' }, 'Projects you save or open appear here.')]
+      : [h('p', { class: 'empty-note' }, 'Saving a project downloads a .cellmesh file. Open it here, or drop it anywhere on this window, to carry on where you left off.')]));
 
   root.append(h('div', { class: 'start' },
     h('div', { class: 'start-main' },
-      h('div', { class: 'brand' }, h('img', { src: '/icon.png', alt: '' }), 'Cellmesh'),
+      h('div', { class: 'brand' }, h('img', { src: `${import.meta.env.BASE_URL}icon.png`, alt: '' }), 'Cellmesh'),
       h('div', {}, h('h1', {}, 'Create a canvas'), h('p', { class: 'lede' }, 'Pick a size to start from a blank canvas. You can generate the mesh or place points by hand once it opens, and change the size later.')),
       grid,
       h('div', { class: 'setup' },

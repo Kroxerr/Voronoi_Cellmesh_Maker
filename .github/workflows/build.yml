@@ -1,8 +1,8 @@
-name: Build Windows app
+name: Build Windows app (optional)
 
+# The web version on GitHub Pages is the main app. Run this by hand from the
+# Actions tab when a desktop installer is wanted.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

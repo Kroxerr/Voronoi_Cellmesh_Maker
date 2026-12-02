@@ -4,7 +4,7 @@ import { compute, generate, facePoly, inPoly } from '../engine';
 import { paintViewport, s2w, renderPNG, UI } from '../render';
 import { buildSVG } from '../exporter';
 import { parseSvgShape, imageShape } from '../mask';
-import { saveAs, pickFile } from '../platform';
+import { saveAs, pickFile, isDesktop } from '../platform';
 import { clamp } from '../color';
 import { h, icon, toast, popupMenu, MenuItem } from './dom';
 import { buildInspector, syncInspector, refreshVis } from './inspector';
@@ -33,7 +33,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   const cv = h('canvas', { 'aria-label': 'Canvas' }) as HTMLCanvasElement;
   const ctx = cv.getContext('2d')!;
   const layer = document.createElement('canvas'), lctx = layer.getContext('2d')!;
-  const menuBtn = h('button', { class: 'menu-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Main menu', html: `<img src="/icon.png" alt="Cellmesh"><svg viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg>` });
+  const menuBtn = h('button', { class: 'menu-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Main menu', html: `<img src="${import.meta.env.BASE_URL}icon.png" alt="Cellmesh"><svg viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg>` });
   const undoBtn = h('button', { class: 'icon-btn', type: 'button', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', html: icon('undo'), onclick: () => undo() });
   const redoBtn = h('button', { class: 'icon-btn', type: 'button', title: 'Redo (Ctrl+Shift+Z)', 'aria-label': 'Redo', html: icon('redo'), onclick: () => redo() });
   const nameInp = h('input', { 'aria-label': 'Document name', spellcheck: 'false' }) as HTMLInputElement;
@@ -69,7 +69,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
 
   /* ---------- top bar ---------- */
   menuBtn.onclick = () => popupMenu(menuBtn, [
-    { label: 'New canvas…', kbd: 'Ctrl+N', run: files.newCanvas },
+    { label: 'New canvas…', kbd: isDesktop() ? 'Ctrl+N' : undefined, run: files.newCanvas },
     { label: 'Open…', kbd: 'Ctrl+O', run: files.open },
     'sep',
     { label: 'Save', kbd: 'Ctrl+S', run: () => void files.save() },
@@ -337,12 +337,12 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   const fileBase = () => (S.name || 'cellmesh').replace(/[\\/:*?"<>|]+/g, '-');
   A.exportSVG = async () => {
     if (S.dirty) compute();
-    try { const p = await saveAs(fileBase() + '.svg', [{ name: 'SVG image', extensions: ['svg'] }], buildSVG()); if (p) toast('Exported ' + p.split(/[\\/]/).pop()); }
+    try { const p = await saveAs(fileBase() + '.svg', [{ name: 'SVG image', extensions: ['svg'] }], buildSVG()); if (p) toast((isDesktop() ? 'Exported ' : 'Downloaded ') + p.split(/[\\/]/).pop()); }
     catch (err) { toast('Export failed: ' + (err as Error).message, true); }
   };
   A.exportPNG = async () => {
     if (S.dirty) compute();
-    try { const blob = await renderPNG(P.exportScale); const p = await saveAs(`${fileBase()}@${P.exportScale}x.png`, [{ name: 'PNG image', extensions: ['png'] }], blob); if (p) toast('Exported ' + p.split(/[\\/]/).pop()); }
+    try { const blob = await renderPNG(P.exportScale); const p = await saveAs(`${fileBase()}@${P.exportScale}x.png`, [{ name: 'PNG image', extensions: ['png'] }], blob); if (p) toast((isDesktop() ? 'Exported ' : 'Downloaded ') + p.split(/[\\/]/).pop()); }
     catch (err) { toast('Export failed: ' + (err as Error).message, true); }
   };
   A.copySVG = async () => {

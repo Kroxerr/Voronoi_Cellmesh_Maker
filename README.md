@@ -1,17 +1,24 @@
 # Cellmesh
 
-A desktop tool for building Voronoi and retopology-style cell meshes for visual identity work: textures, patterns, type treatments and exportable artwork.
+A browser tool for building Voronoi and retopology-style cell meshes for visual identity work: textures, patterns, type treatments and exportable artwork.
 
-## Install (Windows)
+## Use it
 
-1. Open the [latest release](../../releases/tag/latest).
-2. Download `Cellmesh_x.y.z_x64-setup.exe` and run it.
-3. Windows SmartScreen may warn that the app is unrecognised because it isn't code-signed. Click **More info → Run anyway**.
+Open **https://kroxerr.github.io/Voronoi_Cellmesh_Maker/** in a recent Firefox, Chrome or Edge. Nothing to install.
+The site redeploys automatically every time `main` changes.
 
-A new installer is built automatically every time `main` changes.
+- **Save** (Ctrl+S) downloads a `.cellmesh` project file. Open it again with **Open project…** or drop it on the window.
+- **Export** downloads SVG or PNG files.
+
+### Optional desktop app
+
+The same code can be packaged as a Windows app with Tauri (native save dialogs, recent files).
+Run the **Build Windows app (optional)** workflow from the Actions tab; the installer appears under the
+[latest release](../../releases/tag/latest). It isn't code-signed, so Windows SmartScreen asks you to confirm: **More info → Run anyway**.
 
 ## Features
 
+- Runs in the browser; optional Windows desktop build
 - New-canvas screen with size presets and custom sizes, starting from a blank white canvas
 - Point tools: select / marquee, move, add, spray brush, eraser, tear, shape pen, pan
 - Two topologies: Voronoi cells with a max-sides limit (collapse ↔ split) and quad-dominant mesh with pentagons
@@ -25,12 +32,12 @@ A new installer is built automatically every time `main` changes.
 
 ## Development
 
-Requires Node 22+ and Rust (stable) with the Tauri prerequisites.
+Requires Node 22+. The desktop build also needs Rust (stable) with the Tauri prerequisites.
 
 ```bash
 npm install
 npm run tauri dev     # run the desktop app with hot reload
-npm run dev           # run just the interface in a browser at http://localhost:1420
+npm run dev           # run the web app at http://localhost:1420
 npm run tauri build   # build the installer locally
 ```
 

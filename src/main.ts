@@ -47,7 +47,7 @@ const files: FileOps = {
       const p = await saveAs(name, PROJECT_FILTER, serialize());
       if (!p) return false;
       if (isDesktop()) { S.filePath = p; addRecent(p); }
-      S.modified = false; refresh(); toast('Saved ' + p.split(/[\\/]/).pop());
+      S.modified = false; refresh(); toast((isDesktop() ? 'Saved ' : 'Downloaded ') + p.split(/[\\/]/).pop());
       return true;
     } catch (err) { toast('Could not save: ' + (err as Error).message, true); return false; }
   },
@@ -92,7 +92,7 @@ if (isDesktop()) {
     });
   });
 } else {
-  window.addEventListener('beforeunload', (e) => { if (screen === 'editor' && S.modified) e.preventDefault(); });
+  window.addEventListener('beforeunload', (e) => { if (screen === 'editor' && S.modified) { e.preventDefault(); e.returnValue = ''; } });
 }
 // files dropped on the window: open projects, ignore the rest
 window.addEventListener('dragover', (e) => e.preventDefault());

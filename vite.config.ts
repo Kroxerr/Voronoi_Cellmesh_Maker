@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 
-// Tauri expects a fixed dev port and serves the built files from dist/
+// Relative base so the same build works on GitHub Pages (served from /Voronoi_Cellmesh_Maker/)
+// and inside the optional desktop shell. Tauri expects a fixed dev port.
 export default defineConfig({
+  base: './',
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   envPrefix: ['VITE_', 'TAURI_'],
