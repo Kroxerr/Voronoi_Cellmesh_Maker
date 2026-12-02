@@ -1,60 +1,52 @@
 // Document and editor state shared by every module.
 // `S.P` is never replaced (only mutated) so modules may keep a reference to it.
 
-export const PAINT = 1, LOOK = 2, KEEP = 3, BUILD = 4;
+export const PAINT = 1, LOOK = 2, BUILD = 3;
 
-export interface Pt { x: number; y: number; id: number; fixed?: boolean }
-export interface Pin { x: number; y: number; r: number }
+/** A painted point: position, colour group, and a random seed `r` used for size variation. */
+export interface Pt { x: number; y: number; id: number; g: number; r: number }
+export interface Group { id: number; name: string; color: string; visible: boolean }
+
+export const GROUP_COLORS = ['#1f45e6', '#e83c9e', '#0f7a33', '#ef4a5c', '#8a6414', '#ff5a1f', '#00a3c4', '#7b3fe4', '#1e1e1e', '#ffffff'];
 
 export const DEFAULTS = {
   W: 1920, H: 1080,
-  gen: 'uniform', count: 400, seed: 7,
-  order: 0.35, chaos: 0,
-  mode: 'cells',
-  enforce: true, maxSides: 5, splitBias: 0.3, simplify: 0.25,
-  quadAmt: 1, pentAmt: 0.45, noise: 0.15, frame: true,
-  smooth: 0.15,
-  // shape
-  mKind: 'none', mSize: 0.82, mCorners: 6, mHole: 0.5, mWobble: 0.35, mText: 'MESH', mFont: 'Arial Black', mFontCustom: '',
-  mInvert: false, mMode: 'clip', mInclude: 0.5, mConform: true, mSpacing: 0.9, mSeedInside: true, mOutline: false, mPoly: [] as number[][],
-  // corners
-  round: 0, roundMax: 60, inset: 0, gapFill: false, gapColor: '#1e1e1e',
-  // tears
-  tearR: 0, holes: 0,
-  // colour
-  fill: 'none', solid: '#e8ebf0', palette: ['#ffcd29', '#14ae5c', '#9747ff', '#f24822'],
-  grad: [{ p: 0, c: '#0b2a6f' }, { p: 0.55, c: '#2f6fe0' }, { p: 1, c: '#cfe0ff' }],
-  steps: 0, densSrc: 'cells', densR: 2.5, blur: 1, curve: 0, invert: false, angle: 0, rcx: 0.5, rcy: 0.5, spread: 1, noiseSize: 0.35, jitter: 0, fillA: 1,
   bg: '#ffffff', transparent: false,
+  // brush
+  bMode: 'scatter', bSize: 90, bSpacing: 34, bVar: 0.35, bPressure: true, eraseSize: 60,
+  // mesh
+  reach: 1.9, maxEdge: 0, sliver: 14, crossGroups: true, loose: true, bridges: false, bridgeReach: 6,
+  quadAmt: 0.6, pentAmt: 0.2, mergeChaos: 0.2, seed: 7, relax: 0,
+  // circles
+  cOn: true, cSizeMode: 'fit', cSize: 10, cFit: 0.75, cVar: 0.35, cColorMode: 'group', cColor: '#1e1e1e', cAlpha: 0.9, cBlend: 'source-over', cRing: 0, cOrder: 'below',
   // lines
-  stroke: '#1e1e1e', strokeW: 1.25, strokeA: 1, outline: 'edges', dots: 0, lineSrc: 'solid', lineShade: 0, lineInvert: false,
-  // pixel
-  pixel: false, pixelSize: 8, pixelLine: 1,
+  lOn: true, lColorMode: 'solid', lColor: '#1e1e1e', lWidth: 1.25, lAlpha: 1, lBridgeDash: true,
+  // faces
+  fFill: 'none', fColor: '#e8ebf0', fAlpha: 0.9, round: 0, roundMax: 60, inset: 0,
+  // gradient used by the gradient colour modes
+  grad: [{ p: 0, c: '#1f45e6' }, { p: 0.5, c: '#e83c9e' }, { p: 1, c: '#ff5a1f' }],
+  steps: 0, gradSrc: 'x',
   // overlays / misc
-  showHandles: true, showSites: false, tint: false, poles: false,
-  brushR: 60, brushFlow: 4, exportScale: 2,
+  showHandles: false, exportScale: 2,
 };
 export type Settings = typeof DEFAULTS;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+export const newGroups = (): Group[] => [{ id: 1, name: 'Blue', color: GROUP_COLORS[0], visible: true }];
 
 export const S = {
   P: clone(DEFAULTS) as Settings,
   points: [] as Pt[],
-  pins: [] as Pin[],
+  groups: newGroups(),
+  activeGroup: 1,
   nextId: 1,
   sel: new Set<number>(),
   undo: [] as any[],
   redo: [] as any[],
   dirty: BUILD,
-  // computed
-  G: null as any, // geometry: mesh, kept faces, edges
-  L: null as any, // look: colours, paths, pixel buffer
-  M: { active: false, key: '' } as any, // shape mask
-  svgSrc: null as any,
-  imgSrc: null as any,
-  maskVer: 0,
-  stats: { counts: [0, 0, 0, 0], cells: 0, over: 0, ms: 0 },
+  G: null as any, // graph + index mapping
+  L: null as any, // look: colours and paths
+  stats: { points: 0, faces: 0, counts: [0, 0, 0], edges: 0, islands: 0, ms: 0 },
   // document
   name: 'Untitled',
   filePath: null as string | null,
@@ -62,15 +54,14 @@ export const S = {
   // viewport / interaction
   cam: { s: 1, x: 0, y: 0 },
   view: { w: 0, h: 0, dpr: 1 },
-  tool: 'select',
+  tool: 'brush',
   hover: null as number[] | null,
   drag: null as any,
-  penPts: null as number[][] | null,
   spaceDown: false,
 };
 
 const listeners = new Set<() => void>();
-/** UI subscribers (stats, title, empty-state) are notified after each recompute. */
+/** UI subscribers (stats, title, empty-state) are notified on document changes. */
 export const onChange = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const emit = () => listeners.forEach((f) => f());
 
@@ -78,29 +69,38 @@ export function inval(level: number, edit = true) {
   if (level > S.dirty) S.dirty = level;
   if (edit && level > PAINT && !S.modified) { S.modified = true; emit(); }
 }
-
 /** Mark the document as changed (for the unsaved indicator). */
 export function touch() { if (!S.modified) { S.modified = true; emit(); } }
 
-const snap = () => ({ points: S.points.map((p) => ({ ...p })), pins: S.pins.map((p) => ({ ...p })) });
+const snap = () => ({ points: S.points.map((p) => ({ ...p })), groups: S.groups.map((g) => ({ ...g })), active: S.activeGroup });
 export function snapshot() { S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo.length = 0; }
 export function restore(from: any[], to: any[]) {
   if (!from.length) return;
   to.push(snap());
   const s = from.pop();
-  S.points = s.points; S.pins = s.pins;
+  S.points = s.points; S.groups = s.groups; S.activeGroup = s.active;
   for (const id of [...S.sel]) if (!S.points.some((p) => p.id === id)) S.sel.delete(id);
-  inval(BUILD);
+  inval(BUILD); emit();
 }
 export const undo = () => restore(S.undo, S.redo);
 export const redo = () => restore(S.redo, S.undo);
+
+export const groupById = (id: number) => S.groups.find((g) => g.id === id);
+export function addGroup() {
+  const id = Math.max(0, ...S.groups.map((g) => g.id)) + 1;
+  const used = new Set(S.groups.map((g) => g.color));
+  const color = GROUP_COLORS.find((c) => !used.has(c)) || GROUP_COLORS[id % GROUP_COLORS.length];
+  const names: Record<string, string> = { '#1f45e6': 'Blue', '#e83c9e': 'Pink', '#0f7a33': 'Green', '#ef4a5c': 'Red', '#8a6414': 'Brown', '#ff5a1f': 'Orange', '#00a3c4': 'Cyan', '#7b3fe4': 'Violet', '#1e1e1e': 'Black', '#ffffff': 'White' };
+  S.groups.push({ id, name: names[color] || `Group ${id}`, color, visible: true });
+  S.activeGroup = id;
+  return id;
+}
 
 /** Reset everything for a new canvas. */
 export function resetDocument(over: Partial<Settings> & { name?: string }) {
   const { name, ...rest } = over as any;
   Object.assign(S.P, clone(DEFAULTS), rest);
-  S.points = []; S.pins = []; S.sel.clear(); S.undo.length = 0; S.redo.length = 0; S.nextId = 1;
-  S.svgSrc = null; S.imgSrc = null; S.maskVer++; S.M = { active: false, key: '' };
+  S.points = []; S.groups = newGroups(); S.activeGroup = 1; S.sel.clear(); S.undo.length = 0; S.redo.length = 0; S.nextId = 1;
   S.name = name || 'Untitled'; S.filePath = null; S.modified = false;
   S.dirty = BUILD;
 }

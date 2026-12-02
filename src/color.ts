@@ -1,6 +1,4 @@
 // Colour helpers: hex conversion, OKLab gradients, value noise.
-import { Core } from './core/mesh.js';
-
 export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 export function hexA(hex: string, a: number) {
@@ -62,12 +60,3 @@ export const GRAD_PRESETS: [string, [string, number][]][] = [
   ['Ink', [['#101418', 0], ['#f2efe6', 1]]],
   ['Blueprint', [['#0b2a6f', 0], ['#2f6fe0', 0.55], ['#cfe0ff', 1]]],
 ];
-
-/* ---------- value noise ---------- */
-function vnoise(x: number, y: number, seed: number) {
-  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), h = Core.hash2;
-  const a = h((xi * 73856093) ^ seed, yi), b = h(((xi + 1) * 73856093) ^ seed, yi), c = h((xi * 73856093) ^ seed, yi + 1), d = h(((xi + 1) * 73856093) ^ seed, yi + 1);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-export const fbm = (x: number, y: number, s: number) => vnoise(x, y, s) * 0.57 + vnoise(x * 2.03, y * 2.03, s + 1) * 0.29 + vnoise(x * 4.1, y * 4.1, s + 2) * 0.14;

@@ -59,7 +59,7 @@ export function mountStart(root: HTMLElement, on: { create: (c: NewCanvas) => vo
   root.append(h('div', { class: 'start' },
     h('div', { class: 'start-main' },
       h('div', { class: 'brand' }, h('img', { src: `${import.meta.env.BASE_URL}icon.png`, alt: '' }), 'Cellmesh'),
-      h('div', {}, h('h1', {}, 'Create a canvas'), h('p', { class: 'lede' }, 'Pick a size to start from a blank canvas. You can generate the mesh or place points by hand once it opens, and change the size later.')),
+      h('div', {}, h('h1', {}, 'Create a canvas'), h('p', { class: 'lede' }, 'Pick a size to start from a blank canvas, then paint points to grow the mesh. You can change the size later.')),
       grid,
       h('div', { class: 'setup' },
         h('div', { class: 'field grow' }, h('label', {}, 'Name'), nameIn),

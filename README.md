@@ -18,17 +18,17 @@ Run the **Build Windows app (optional)** workflow from the Actions tab; the inst
 
 ## Features
 
-- Runs in the browser; optional Windows desktop build
-- New-canvas screen with size presets and custom sizes, starting from a blank white canvas
-- Point tools: select / marquee, move, add, spray brush, eraser, tear, shape pen, pan
-- Two topologies: Voronoi cells with a max-sides limit (collapse ↔ split) and quad-dominant mesh with pentagons
-- Lloyd relaxation (Order) and Chaos sliders, vertex relax
-- Shape masks: circles, polygons, stars, rings, blobs, text, drawn shapes, SVG and image files, with cut or whole-cell modes and outline-aligned cells
-- Tears and scattered holes
-- Corner rounding, cell gaps and gap fill
-- Fill and line colouring by density, linear / radial gradient, noise, random or side count, with an OKLab gradient editor
-- Pixel art mode
+- Paint points with a brush: **Scatter** fills the brush area at an even spacing, **Line** follows the stroke. Pen pressure sets the brush size.
+- Colour groups: pick a colour before painting each area; hide, rename, recolour or move selected points between colours
+- The mesh only grows where you paint: points connect to nearby neighbours (**Reach**), thin triangles are cut, and triangles merge into quads and pentagons, so faces are always 3, 4 or 5-sided
+- Optional bridges join separate clusters
+- Circles on every point: fit to spacing, fixed or sized by links, coloured by group, single colour or gradient, with blend modes
+- Lines and filled faces, with corner rounding and gaps on faces
+- Looks: Wire, Network, Nodes, Cells, Ink
 - Export SVG (layered) and PNG; save and open `.cellmesh` projects
+- Runs in the browser; optional Windows desktop build
+
+The earlier full-canvas version (Voronoi cells, shape masks, tears, pixel mode) is in the git history at commit `3c91951`.
 
 ## Development
 
@@ -45,10 +45,11 @@ Code layout:
 
 | Path | What lives there |
 | --- | --- |
-| `src/core/mesh.js` | Point generation, Lloyd relaxation, Voronoi side limiting, quad meshing |
-| `src/engine.ts` | Build → filter → colour pipeline, pixel rasteriser |
-| `src/mask.ts` | Shape masks and outline sampling |
+| `src/core/graph.ts` | Local mesh from points: reach filter, sliver cut, quad/pentagon merging, bridges, relax |
+| `src/brush.ts` | Even-spacing point painting (scatter and line), eraser |
+| `src/engine.ts` | Build → look pipeline: circle sizes and colours, faces, lines |
+| `src/geom.ts` | Face insets and rounded corners |
 | `src/render.ts` | Canvas drawing for the viewport and PNG export |
 | `src/exporter.ts` | SVG export |
-| `src/ui/` | Start screen, top bar, tools, inspector, gradient editor |
+| `src/ui/` | Start screen, top bar, tools, properties panel, colour groups, gradient editor |
 | `src-tauri/` | Desktop shell: native dialogs and file IO |

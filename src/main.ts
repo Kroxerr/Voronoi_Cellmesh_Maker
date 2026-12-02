@@ -74,7 +74,7 @@ function showStart() {
 }
 function showEditor() {
   unmount?.(); screen = 'editor';
-  S.cam = { s: 1, x: 0, y: 0 }; S.view = { w: 0, h: 0, dpr: 1 }; S.tool = 'select'; S.penPts = null; S.drag = null;
+  S.cam = { s: 1, x: 0, y: 0 }; S.view = { w: 0, h: 0, dpr: 1 }; S.tool = 'brush'; S.drag = null;
   unmount = mountEditor(root, files);
   setWindowTitle();
 }
