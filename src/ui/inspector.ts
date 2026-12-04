@@ -28,7 +28,27 @@ export function applyPreset(i: number) {
 }
 
 type Item = Record<string, any>;
-const SCHEMA: { id: string; title: string; closed?: boolean; items: Item[] }[] = [
+const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; items: Item[] }[] = [
+  { id: 'anim', title: 'Animation', mode: 'animate', items: [
+    { t: 'note', id: 'pinNote', html: '' },
+    { t: 'buttons', items: [['Pin tool', () => A.setTool('pin')], ['Pin outline', () => A.pinOuter()], ['Clear pins', () => A.clearPins()]] },
+    { t: 'range', k: 'aLoop', label: 'Loop length', min: 1, max: 30, step: 0.5, unit: 's', dirty: LK },
+    { t: 'range', k: 'aCycles', label: 'Speed', min: 1, max: 6, step: 1, dirty: LK, title: 'Waves per loop. Higher is faster and still loops seamlessly.' },
+    { t: 'range', k: 'aAmp', label: 'Movement', min: 0, max: 150, step: 0.5, dirty: LK, title: 'How far joints drift, in px.' },
+    { t: 'range', k: 'aScale', label: 'Wave size', min: 40, max: 2000, step: 10, dirty: LK, title: 'Large waves move whole areas together; small waves make neighbouring joints move differently.' },
+    { t: 'range', k: 'aJitter', label: 'Joint wobble', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, title: 'Each joint also moves on its own.' },
+    { t: 'range', k: 'aBreath', label: 'Breathing', min: 0, max: 0.25, step: 0.005, pct: true, dirty: LK, title: 'The mesh swells and shrinks around the pins, or around its centre with no pins.' },
+    { t: 'range', k: 'aPulse', label: 'Circle pulse', min: 0, max: 0.5, step: 0.01, pct: true, dirty: LK },
+    { t: 'range', k: 'aReach', label: 'Pin falloff', min: 0, max: 2000, step: 10, dirty: LK, title: 'Distance over which movement fades in around pinned points.' },
+    { t: 'range', k: 'aSeed', label: 'Seed', min: 1, max: 999, step: 1, dirty: LK },
+    { t: 'note', html: 'The mesh, sizes and look stay as designed while animating. Switch back to <b>Design</b> to change them.' },
+  ] },
+  { id: 'animexport', title: 'Export animation', mode: 'animate', items: [
+    { t: 'select', k: 'aFps', label: 'Frame rate', opts: [['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], num: true },
+    { t: 'range', k: 'exportScale', label: 'Scale', min: 1, max: 4, step: 1, unit: '×' },
+    { t: 'buttons', items: [['Export video (WebM)…', () => A.exportVideo(), 'primary'], ['PNG frames (.zip)…', () => A.exportFrames()], ['This frame (PNG)…', () => A.exportPNG()]] },
+    { t: 'note', html: 'Exports one seamless loop. Video records in real time, so it takes as long as the loop. PNG frames keep a transparent background for After Effects.' },
+  ] },
   { id: 'canvas', title: 'Canvas', items: [
     { t: 'size' },
     { t: 'color', k: 'bg', label: 'Background', dirty: PT },
@@ -234,6 +254,7 @@ function groupsCtl() {
 export function buildInspector(root: HTMLElement) {
   root.innerHTML = ''; binds.length = 0;
   for (const sec of SCHEMA) {
+    if ((sec.mode || 'design') !== S.mode) continue;
     const closed = openState[sec.id] !== undefined ? !openState[sec.id] : !!sec.closed;
     const body = h('div', { class: 'body' });
     const hb = h('button', { type: 'button', 'aria-expanded': String(!closed), html: `${sec.title}<svg viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg>` });
@@ -247,8 +268,8 @@ export function buildInspector(root: HTMLElement) {
       else if (it.t === 'color') node = colorCtl(it, id, onChange);
       else if (it.t === 'select') {
         const sl = h('select', { class: 'inp', id }, ...it.opts.map(([v, l]: string[]) => h('option', { value: v }, l))) as HTMLSelectElement;
-        sl.onchange = () => { P[it.k] = sl.value; onChange(); };
-        binds.push(() => { sl.value = P[it.k]; });
+        sl.onchange = () => { P[it.k] = it.num ? +sl.value : sl.value; onChange(); };
+        binds.push(() => { sl.value = String(P[it.k]); });
         node = h('div', { class: 'row' }, h('label', { class: 'lbl', for: id, title: it.title || '' }, it.label), sl);
       } else if (it.t === 'seg') {
         node = h('div', { class: 'seg', role: 'group' }, ...it.opts.map(([v, l]: string[]) => h('button', { type: 'button', 'data-v': v, onclick: () => { P[it.k] = v; binds.forEach((f) => f()); onChange(); } }, l)));
@@ -272,7 +293,7 @@ export function buildInspector(root: HTMLElement) {
         const swap = h('button', { class: 'icon-btn', type: 'button', title: 'Swap width and height', 'aria-label': 'Swap width and height', html: icon('swap'), onclick: () => A.resizeArtboard(P.H, P.W) });
         binds.push(() => { w.value = String(P.W); hh.value = String(P.H); });
         node = h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Size'), h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr 28px', gap: '6px' } }, w, hh, swap));
-      } else node = h('p', { class: 'hint', html: it.html });
+      } else node = h('p', { class: 'hint', html: it.html, id: it.id || null });
       it._el = node;
       body.append(node);
     });

@@ -27,6 +27,7 @@ Run the **Build Windows app (optional)** workflow from the Actions tab; the inst
 - Markers on vertices: painted with the marker brush or scattered at random, as squares, circles, other shapes or a custom SVG, filled or outlined, with optional vertex numbers in a font you load (kept in your browser only, never uploaded)
 - Lines and filled faces, with corner rounding and gaps on faces
 - Looks: Wire, Network, Nodes, Packed, Cells, Ink
+- **Animate** mode: the designed mesh freezes and its joints drift on a smooth motion field that loops seamlessly. Pin points to hold them still (movement fades in around pins); set loop length, speed, movement, wave size, joint wobble, breathing and circle pulse. Export one loop as WebM video or as PNG frames in a zip (transparent background kept)
 - Export SVG (layered) and PNG; save and open `.cellmesh` projects
 - Runs in the browser; optional Windows desktop build
 
@@ -51,6 +52,8 @@ Code layout:
 | `src/brush.ts` | Even-spacing point painting (scatter and line), eraser |
 | `src/engine.ts` | Build → look pipeline: circle sizes and colours, faces, lines |
 | `src/geom.ts` | Face insets and rounded corners |
+| `src/anim.ts` | Animate mode: freezing the rest pose, pins, looping motion field |
+| `src/animexport.ts` | WebM recording and PNG-frame zip export |
 | `src/render.ts` | Canvas drawing for the viewport and PNG export |
 | `src/exporter.ts` | SVG export |
 | `src/ui/` | Start screen, top bar, tools, properties panel, colour groups, gradient editor |

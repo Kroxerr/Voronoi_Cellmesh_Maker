@@ -10,4 +10,9 @@ export const A: {
   resizeArtboard: (w: number, h: number) => void;
   syncInspector: () => void;
   fit: () => void;
+  setMode: (m: 'design' | 'animate') => void;
+  clearPins: () => void;
+  pinOuter: () => void;
+  exportVideo: () => void;
+  exportFrames: () => void;
 } = {} as any;

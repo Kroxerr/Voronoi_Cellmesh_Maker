@@ -1,6 +1,9 @@
 // Editor screen: top bar, floating tool bar, painting and point editing, stats, empty state and properties panel.
 import { S, inval, touch, snapshot, undo, redo, emit, onChange, addGroup, groupById, BUILD, LOOK, PAINT } from '../state';
 import { compute } from '../engine';
+import { AN, freeze, thaw, stale } from '../anim';
+import { exportWebM, exportPNGZip, canRecordVideo } from '../animexport';
+import { Delaunay } from 'd3-delaunay';
 import { paintViewport, s2w, renderPNG, UI } from '../render';
 import { buildSVG } from '../exporter';
 import { Stroke, eraseAt, paintPath, pushAt, markAt } from '../brush';
@@ -21,9 +24,11 @@ const TOOL_ICONS: Record<string, string> = {
   add: '<circle cx="12" cy="12" r="2.6"/><path d="M12 3.5v4M12 16.5v4M3.5 12h4M16.5 12h4"/>',
   push: '<path d="M4 12h11"/><path d="M11 7l5 5-5 5"/><circle cx="19" cy="12" r="1.6"/><path d="M4 7.5h3M4 16.5h3"/>',
   mark: '<rect x="5" y="5" width="9" height="9" rx="1" transform="rotate(-8 9.5 9.5)"/><path d="M15 15l5 5M17.5 20H20v-2.5"/>',
+  pin: '<circle cx="12" cy="9" r="4.5"/><path d="M12 13.5V21"/><circle cx="12" cy="9" r="1.2" fill="currentColor"/>',
   pan: '<path d="M8 12V6a1.5 1.5 0 013 0v5V4.5a1.5 1.5 0 013 0V11V6a1.5 1.5 0 013 0v7a6 6 0 01-6 6h-1a6 6 0 01-5-3l-2.5-4a1.4 1.4 0 012.3-1.6z"/>',
 };
 const TOOLS: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['select', 'Select and move', 'V'], ['add', 'Add single point', 'A'], ['pan', 'Hand', 'H']];
+const ANIM_TOOLS: [string, string, string][] = [['pin', 'Pin points', 'P'], ['pan', 'Hand', 'H']];
 
 export function mountEditor(root: HTMLElement, files: FileOps) {
   root.innerHTML = '';
@@ -38,17 +43,37 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   const dims = h('span', { class: 'dim' });
   const zv = h('button', { class: 'zv', type: 'button', title: 'Zoom to fit (Shift+1)', onclick: () => fit() });
   const exportBtn = h('button', { class: 'btn primary', type: 'button', 'aria-haspopup': 'menu' }, 'Export');
+  // Design / Animate switch
+  const modeSeg = h('div', { class: 'seg mode-seg', role: 'group', 'aria-label': 'Mode' },
+    h('button', { type: 'button', 'data-mode': 'design', onclick: () => setMode('design') }, 'Design'),
+    h('button', { type: 'button', 'data-mode': 'animate', onclick: () => setMode('animate') }, 'Animate'));
   const topbar = h('header', { class: 'topbar' },
-    h('div', { class: 'tb-left' }, menuBtn, undoBtn, redoBtn),
+    h('div', { class: 'tb-left' }, menuBtn, undoBtn, redoBtn, modeSeg),
     h('div', { class: 'doc-title' }, dot, nameInp, dims),
     h('div', { class: 'tb-right' },
       h('div', { class: 'zoom-pill' }, h('button', { type: 'button', 'aria-label': 'Zoom out', onclick: () => zoomAt(0.8, S.view.w / 2, S.view.h / 2) }, '−'), zv, h('button', { type: 'button', 'aria-label': 'Zoom in', onclick: () => zoomAt(1.25, S.view.w / 2, S.view.h / 2) }, '+')),
       exportBtn));
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Tools', 'aria-orientation': 'vertical' });
-  TOOLS.forEach(([id, label, key], i) => {
-    if (i === 4) toolbar.append(h('div', { class: 'sep' }));
-    toolbar.append(h('button', { class: 'tool', type: 'button', 'data-tool': id, 'data-tip': `${label}  ${key}`, 'aria-label': `${label} (${key})`, html: `<svg viewBox="0 0 24 24" aria-hidden="true">${TOOL_ICONS[id]}</svg>`, onclick: () => setTool(id) }));
-  });
+  function buildToolbar() {
+    toolbar.innerHTML = '';
+    const list = S.mode === 'animate' ? ANIM_TOOLS : TOOLS;
+    list.forEach(([id, label, key], i) => {
+      if (S.mode === 'design' && i === 4) toolbar.append(h('div', { class: 'sep' }));
+      toolbar.append(h('button', { class: 'tool', type: 'button', 'data-tool': id, 'data-tip': `${label}  ${key}`, 'aria-label': `${label} (${key})`, html: `<svg viewBox="0 0 24 24" aria-hidden="true">${TOOL_ICONS[id]}</svg>`, onclick: () => setTool(id) }));
+    });
+  }
+  buildToolbar();
+  // playback bar (Animate mode)
+  const playBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Pause', title: 'Play / pause (K)' }) as HTMLButtonElement;
+  const scrub = h('input', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': 'Time in the loop' }) as HTMLInputElement;
+  const timeLbl = h('span', { class: 'tlabel' });
+  const playbar = h('div', { class: 'playbar' }, playBtn, scrub, timeLbl);
+  const setPlayIcon = () => { playBtn.innerHTML = AN.playing ? '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 4.5l12 7.5-12 7.5z"/></svg>'; playBtn.setAttribute('aria-label', AN.playing ? 'Pause' : 'Play'); };
+  const togglePlay = () => { AN.playing = !AN.playing; setPlayIcon(); };
+  playBtn.onclick = togglePlay;
+  scrub.oninput = () => { AN.playing = false; setPlayIcon(); AN.t = (+scrub.value / 1000) * P.aLoop; inval(LOOK, false); };
+  const syncPlaybar = () => { scrub.value = String(Math.round((AN.t / P.aLoop) * 1000)); scrub.style.setProperty('--fill', (AN.t / P.aLoop) * 100 + '%'); timeLbl.textContent = `${AN.t.toFixed(1)} / ${P.aLoop.toFixed(1)} s`; };
+  const busy = h('div', { class: 'busy', hidden: true });
   const hint = h('div', { class: 'hint-bar' });
   const statMeta = h('div', { class: 'meta' }), statBar = h('div', { class: 'bar' }), statLegend = h('div', { class: 'legend' });
   const stats = h('div', { class: 'statbar', 'aria-live': 'polite' }, statMeta, statBar, statLegend);
@@ -56,7 +81,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     h('div', { class: 'ic', html: `<svg viewBox="0 0 24 24">${TOOL_ICONS.brush}</svg>` }),
     h('div', {}, h('h3', {}, 'Paint points to grow a mesh'), h('p', {}, 'Drag on the canvas with the brush. Points connect to their neighbours as you paint. Pick a colour in Colours on the right before painting each area.')),
     h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: () => A.example() }, 'Try an example')));
-  const viewport = h('main', { class: 'viewport' }, cv, toolbar, hint, stats, empty);
+  const viewport = h('main', { class: 'viewport' }, cv, toolbar, hint, stats, empty, playbar, busy);
   const props = h('aside', { class: 'props', 'aria-label': 'Properties' });
   root.append(h('div', { class: 'editor' }, topbar, h('div', { class: 'work' }, viewport, props)));
 
@@ -136,6 +161,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       (hint.querySelector('#hb-m') as HTMLInputElement).oninput = (e) => { P.markSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
     } else if (t === 'select') hint.innerHTML = '<span><b>Click</b> a point · <b>Shift</b> adds · <b>Drag</b> empty space for a marquee · <b>Drag</b> a selected point to move · <b>Del</b> removes</span>';
     else if (t === 'add') hint.innerHTML = `${chip}<span><b>Click</b> to place a point, keep holding to position it</span>`;
+    else if (t === 'pin') hint.innerHTML = `<span><b>Click</b> a point to pin it in place · <b>Drag</b> across points to pin several · <b>Alt</b> unpins · <b>K</b> plays and pauses</span>`;
     else hint.innerHTML = '<span><b>Drag</b> to pan · <b>Ctrl</b>+scroll zooms · <b>Shift+1</b> fits the canvas</span>';
   }
   A.refreshHint = renderHint;
@@ -143,6 +169,18 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   const evPos = (e: MouseEvent) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const pressureOf = (e: PointerEvent) => (e.pointerType === 'pen' && e.pressure > 0 ? clamp(e.pressure * 1.4, 0.1, 1.4) : 1);
   function hit(wx: number, wy: number) { const R = 9 / S.cam.s; let best = null, bd = R * R; for (const p of S.points) { const d = (p.x - wx) ** 2 + (p.y - wy) ** 2; if (d < bd) { bd = d; best = p; } } return best; }
+  /** Points under a radius at their animated positions. */
+  function animPointsNear(wx: number, wy: number, R: number) {
+    const out: any[] = [], g = S.G?.graph; if (!g) return out;
+    S.G.pts.forEach((p: any, i: number) => { if ((g.X[i] - wx) ** 2 + (g.Y[i] - wy) ** 2 <= R * R) out.push(p); });
+    return out;
+  }
+  function pinAt(wx: number, wy: number, on: boolean | null, R: number) {
+    const near = animPointsNear(wx, wy, R); if (!near.length) return 0;
+    // a click toggles the closest point; a drag sets every point it crosses
+    if (on === null) { const g = S.G.graph; let best = near[0], bd = Infinity; for (const p of near) { const i = S.G.pts.indexOf(p), d = (g.X[i] - wx) ** 2 + (g.Y[i] - wy) ** 2; if (d < bd) { bd = d; best = p; } } best.pin = best.pin ? 0 : 1; return 1; }
+    let n = 0; for (const p of near) if (!!p.pin !== on) { p.pin = on ? 1 : 0; n++; } return n;
+  }
 
   cv.addEventListener('pointerdown', (e) => {
     cv.setPointerCapture(e.pointerId);
@@ -150,6 +188,8 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     const t = S.spaceDown || e.button === 1 ? 'pan' : S.tool;
     if (t === 'pan') { S.drag = { kind: 'pan', sx, sy, cx: S.cam.x, cy: S.cam.y }; cv.style.cursor = 'grabbing'; return; }
     if (e.button !== 0) return;
+    if (t === 'pin') { snapshot(); const on = e.altKey ? false : null; const n = pinAt(wx, wy, on, 12 / S.cam.s); S.drag = { kind: 'pin', on: e.altKey ? false : true, moved: false }; if (n) { inval(LOOK); touch(); updateAnimPanel(); } else S.undo.pop(); return; }
+    if (S.mode === 'animate') return;
     if ((t === 'brush' && e.altKey) || t === 'erase') {
       snapshot(); const only = e.shiftKey ? S.activeGroup : undefined, tested = new Set<number>();
       S.drag = { kind: 'erase', only, tested }; if (eraseAt(wx, wy, P.eraseSize / 2, P.eraseStrength, tested, only)) inval(BUILD); updateChrome(); return;
@@ -175,6 +215,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (['brush', 'erase', 'push', 'mark'].includes(S.tool)) inval(PAINT, false);
     if (!drag) { cv.style.cursor = S.spaceDown || S.tool === 'pan' ? 'grab' : S.tool === 'select' && hit(wx, wy) ? 'move' : S.tool === 'add' ? 'crosshair' : ['brush', 'erase', 'push', 'mark'].includes(S.tool) ? 'none' : 'default'; return; }
     if (drag.kind === 'pan') { S.cam.x = drag.cx + sx - drag.sx; S.cam.y = drag.cy + sy - drag.sy; inval(PAINT, false); }
+    else if (drag.kind === 'pin') { if (pinAt(wx, wy, drag.on, 14 / S.cam.s)) { inval(LOOK); touch(); updateAnimPanel(); } }
     else if (drag.kind === 'paint') {
       // coalesced events keep fast strokes smooth
       const evs = (e as any).getCoalescedEvents ? (e as any).getCoalescedEvents() : [e];
@@ -225,7 +266,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (mod) {
       if (k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
       else if (k === 'y') { e.preventDefault(); redo(); }
-      else if (k === 'a') { e.preventDefault(); setTool('select'); S.points.forEach((p) => S.sel.add(p.id)); emit(); inval(PAINT, false); }
+      else if (k === 'a' && S.mode === 'design') { e.preventDefault(); setTool('select'); S.points.forEach((p) => S.sel.add(p.id)); emit(); inval(PAINT, false); }
       else if (k === 's') { e.preventDefault(); void (e.shiftKey ? files.saveAs() : files.save()); }
       else if (k === 'o') { e.preventDefault(); files.open(); }
       else if (k === 'n') { e.preventDefault(); files.newCanvas(); }
@@ -236,6 +277,12 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       return;
     }
     if (e.shiftKey && e.code === 'Digit1') { fit(); return; }
+    if (S.mode === 'animate') {
+      if (k === 'k') togglePlay();
+      else if (k === 'p') setTool('pin');
+      else if (k === 'h') setTool('pan');
+      return;
+    }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSel(); return; }
     if (k === 'escape') { S.sel.clear(); emit(); inval(PAINT, false); return; }
     const map: Record<string, string> = { b: 'brush', e: 'erase', p: 'push', m: 'mark', v: 'select', a: 'add', h: 'pan' };
@@ -261,9 +308,11 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     dims.textContent = `${P.W} × ${P.H}`;
     dot.hidden = !S.modified;
     undoBtn.toggleAttribute('disabled', !S.undo.length); redoBtn.toggleAttribute('disabled', !S.redo.length);
-    const isEmpty = S.points.length === 0;
-    empty.hidden = !isEmpty || !!S.drag;
-    stats.hidden = isEmpty;
+    const isEmpty = S.points.length === 0, anim = S.mode === 'animate';
+    empty.hidden = !isEmpty || !!S.drag || anim;
+    stats.hidden = isEmpty || anim;
+    playbar.hidden = !anim;
+    modeSeg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.mode === S.mode)));
   }
   function updateStats() {
     const st = S.stats, faces = st.faces || 1, cols = [UI.s3, UI.s4, UI.s5], lab = ['3', '4', '5'];
@@ -275,8 +324,12 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
 
   /* ---------- frame loop ---------- */
   let raf = 0, alive = true;
+  let lastT = performance.now();
   function frame() {
     if (!alive) return;
+    const now = performance.now(), dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+    if (S.mode === 'animate' && AN.playing && !exporting) { AN.t = (AN.t + dt) % Math.max(0.5, P.aLoop); inval(LOOK, false); }
+    if (S.mode === 'animate' && (S.dirty || AN.playing)) syncPlaybar();
     if (S.dirty) {
       const ran = compute();
       if (ran > PAINT) updateStats();
@@ -285,6 +338,55 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     }
     raf = requestAnimationFrame(frame);
   }
+
+  /* ---------- Design / Animate ---------- */
+  let exporting = false;
+  function updateAnimPanel() { const n = S.points.filter((p) => p.pin).length; const el = document.getElementById('pinNote'); if (el) el.innerHTML = n ? `<b>${n}</b> pinned point${n > 1 ? 's' : ''}. Movement fades in with distance from them.` : 'No pins yet: everything moves. Click points with the <b>Pin</b> tool to hold them still.'; }
+  function setMode(m: 'design' | 'animate') {
+    if (m === S.mode) return;
+    if (m === 'animate') {
+      if (S.dirty) compute();
+      if (!S.points.length) { toast('Paint a mesh first, then switch to Animate.'); return; }
+      AN.on = false; S.dirty = Math.max(S.dirty, LOOK); compute(); freeze(); AN.on = true; AN.playing = true; AN.t = 0;
+      S.sel.clear(); S.mode = 'animate';
+      buildToolbar(); setTool(S.points.some((p) => p.pin) ? 'pan' : 'pin');
+      if (!S.points.some((p) => p.pin)) toast('Click points to pin them in place. Everything else starts to move.');
+    } else {
+      thaw(); S.mode = 'design'; buildToolbar(); setTool('brush');
+    }
+    setPlayIcon(); buildInspector(props); updateAnimPanel(); updateChrome(); inval(LOOK, false);
+  }
+  A.setMode = setMode;
+  A.clearPins = () => { if (!S.points.some((p) => p.pin)) return; snapshot(); S.points.forEach((p) => (p.pin = 0)); inval(LOOK); touch(); updateAnimPanel(); };
+  A.pinOuter = () => {
+    const pts = S.G?.pts; if (!pts || pts.length < 3) return;
+    snapshot();
+    const del = new Delaunay(Float64Array.from({ length: pts.length * 2 }, (_, k) => (k & 1 ? AN.restY[k >> 1] : AN.restX[k >> 1])));
+    for (const i of del.hull) pts[i].pin = 1;
+    inval(LOOK); touch(); updateAnimPanel(); toast(`Pinned ${del.hull.length} points on the outline`);
+  };
+  async function runExport(kind: 'video' | 'frames') {
+    if (exporting) return;
+    if (kind === 'video' && !canRecordVideo()) { toast('This browser can’t record video. Export PNG frames instead.', true); return; }
+    exporting = true; const wasPlaying = AN.playing; AN.playing = false; setPlayIcon();
+    let cancel = false;
+    const bar = h('i'), label = h('span', {}, kind === 'video' ? 'Recording video…' : 'Rendering frames…');
+    busy.innerHTML = ''; busy.append(label, h('div', { class: 'pbar' }, bar), h('button', { class: 'btn', type: 'button', onclick: () => { cancel = true; } }, 'Cancel'));
+    busy.hidden = false;
+    const progress = (f: number) => { bar.style.width = Math.round(f * 100) + '%'; };
+    try {
+      const scale = P.exportScale, name = `${fileBase()}-loop-${P.aLoop}s-${P.aFps}fps`;
+      const blob = kind === 'video' ? await exportWebM(scale, progress, () => cancel) : await exportPNGZip(scale, fileBase(), progress, () => cancel);
+      busy.hidden = true;
+      if (blob) {
+        const p = await saveAs(name + (kind === 'video' ? '.webm' : '-png.zip'), kind === 'video' ? [{ name: 'WebM video', extensions: ['webm'] }] : [{ name: 'Zip of PNG frames', extensions: ['zip'] }], blob);
+        if (p) toast((isDesktop() ? 'Exported ' : 'Downloaded ') + p.split(/[\\/]/).pop());
+      } else toast('Export cancelled');
+    } catch (err) { busy.hidden = true; toast('Export failed: ' + (err as Error).message, true); }
+    exporting = false; AN.playing = wasPlaying; setPlayIcon(); inval(LOOK, false);
+  }
+  A.exportVideo = () => runExport('video');
+  A.exportFrames = () => runExport('frames');
 
   /* ---------- actions ---------- */
   A.clearPoints = () => { if (!S.points.length) return; snapshot(); S.points = []; S.sel.clear(); inval(BUILD); emit(); };
@@ -328,11 +430,12 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     catch { toast('Could not copy to the clipboard', true); }
   };
 
+  S.mode = 'design'; AN.on = false;
   buildInspector(props);
   setTool('brush');
   S.dirty = Math.max(S.dirty, BUILD);
   updateChrome();
   raf = requestAnimationFrame(frame);
 
-  return () => { alive = false; offChange(); cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); };
+  return () => { if (AN.on) thaw(); S.mode = 'design'; alive = false; offChange(); cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); };
 }

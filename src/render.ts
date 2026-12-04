@@ -78,6 +78,17 @@ export function paintViewport(ctx: CanvasRenderingContext2D) {
 
 function overlay(g: CanvasRenderingContext2D) {
   const k = 1 / S.cam.s;
+  if (S.mode === 'animate') {
+    const G = S.G; if (!G) return;
+    const { X, Y } = G.graph;
+    if (S.tool === 'pin') { g.fillStyle = 'rgba(13,153,255,.55)'; for (let i = 0; i < X.length; i++) { g.beginPath(); g.arc(X[i], Y[i], 2.2 * k, 0, TAU); g.fill(); } }
+    G.pts.forEach((p: any, i: number) => {
+      if (!p.pin) return;
+      g.beginPath(); g.arc(X[i], Y[i], 6 * k, 0, TAU); g.fillStyle = '#ffffff'; g.fill(); g.lineWidth = 2 * k; g.strokeStyle = UI.accent; g.stroke();
+      g.beginPath(); g.arc(X[i], Y[i], 2.2 * k, 0, TAU); g.fillStyle = UI.accent; g.fill();
+    });
+    return;
+  }
   if (P.showHandles || S.sel.size || S.tool === 'select') {
     g.lineWidth = 1.25 * k;
     for (const p of S.points) {

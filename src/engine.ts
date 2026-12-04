@@ -4,6 +4,7 @@ import { S, BUILD, LOOK, groupById } from './state';
 import { gradLUT, hexRGB, rgbHex, q4, clamp } from './color';
 import { offsetPoly, cellOps, opsToPath } from './geom';
 import { packRadii } from './core/pack';
+import { AN, freeze, poseAt } from './anim';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -50,24 +51,26 @@ function computeLook() {
   const colorFor = (mode: string, solid: string, i: number) => (mode === 'group' ? groupRGB(pts[i].g) : mode === 'gradient' ? lutRGB(t![i]) : hexRGB(solid));
 
   /* circles */
-  const circles: { x: number; y: number; r: number; c: string }[] = [];
+  const circles: { x: number; y: number; r: number; c: string; i: number }[] = [];
   if (P.cOn && n) {
     let avgDeg = 0; for (let i = 0; i < n; i++) avgDeg += deg[i]; avgDeg = avgDeg / n || 1;
     // isolated points have a far nearest neighbour; cap so they don't get giant circles
     const sortedNN = Array.from(nn as Float64Array).filter((v) => v > 0).sort((x, y) => x - y), cap = (sortedNN[sortedNN.length >> 1] || P.cSize * 2) * 2;
     let packed: Float64Array | null = null;
-    if (P.cSizeMode === 'pack') {
+    if (P.cSizeMode === 'pack' && !AN.on) {
       const rate = new Float64Array(n);
       for (let i = 0; i < n; i++) rate[i] = Math.max(0.15, 1 + P.cGrowVar * (pts[i].r * 2 - 1));
       packed = packRadii(X, Y, graph.del, P.cGap, rate, P.cMaxR > 0 ? P.cMaxR : Infinity);
       if (n === 1) packed[0] = P.cMaxR || P.cSize;
     }
     for (let i = 0; i < n; i++) {
-      if (packed) { if (packed[i] > 0.05) circles.push({ x: X[i], y: Y[i], r: packed[i], c: hexOf(colorFor(P.cColorMode, P.cColor, i)) }); continue; }
+      // animating: sizes stay as designed (plus pulse)
+      if (AN.on && AN.rad.length === n) { if (AN.rad[i] > 0.05) circles.push({ x: X[i], y: Y[i], r: AN.rad[i], c: hexOf(colorFor(P.cColorMode, P.cColor, i)), i }); continue; }
+      if (packed) { if (packed[i] > 0.05) circles.push({ x: X[i], y: Y[i], r: packed[i], c: hexOf(colorFor(P.cColorMode, P.cColor, i)), i }); continue; }
       let r = P.cSizeMode === 'fit' ? Math.min(nn[i] || cap, cap) * 0.5 * P.cFit : P.cSizeMode === 'degree' ? P.cSize * Math.sqrt(Math.max(deg[i], 0.5) / avgDeg) : P.cSize;
       r *= 1 + P.cVar * (pts[i].r * 2 - 1);
       if (r <= 0.05) continue;
-      circles.push({ x: X[i], y: Y[i], r, c: hexOf(colorFor(P.cColorMode, P.cColor, i)) });
+      circles.push({ x: X[i], y: Y[i], r, c: hexOf(colorFor(P.cColorMode, P.cColor, i)), i });
     }
   }
   const circleGroups = new Map<string, Path2D>();
@@ -133,12 +136,20 @@ function computeLook() {
 }
 
 /** Run whatever the dirty level requires. Returns the level that ran (0 = nothing). */
+/** Recompute the look only (used for animation frames and export). */
+export const computeLookNow = () => computeLook();
+
 export function compute() {
   const d = S.dirty; if (!d) return 0;
   S.dirty = 0;
   const t0 = performance.now();
-  if (d >= BUILD || !S.G) computeBuild();
-  if (d >= LOOK || !S.L) computeLook();
+  if (d >= BUILD || !S.G) {
+    computeBuild();
+    // animating and the mesh was rebuilt (undo of a pin, say): take the rest pose again
+    if (AN.on) { AN.on = false; computeLook(); freeze(); AN.on = true; }
+  }
+  if (AN.on) poseAt(AN.t);
+  if (d >= LOOK || !S.L || AN.on) computeLook();
   if (d >= LOOK) S.stats.ms = performance.now() - t0;
   return d;
 }

@@ -11,8 +11,8 @@ export function serialize() {
     app: 'cellmesh', version: VERSION, name: S.name,
     settings: S.P,
     groups: S.groups, activeGroup: S.activeGroup,
-    // [x, y, group, size seed, marked]
-    points: S.points.map((p) => [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0]),
+    // [x, y, group, size seed, marked, pinned]
+    points: S.points.map((p) => [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0]),
     markShape: S.markShape ? { name: S.markShape.name, text: S.markShape.txt } : null,
   });
 }
@@ -29,7 +29,7 @@ export async function deserialize(text: string, path: string | null, fileName: s
   S.groups = Array.isArray(data.groups) && data.groups.length ? data.groups : newGroups();
   S.activeGroup = S.groups.some((g: any) => g.id === data.activeGroup) ? data.activeGroup : S.groups[0].id;
   S.nextId = 1;
-  S.points = (data.points || []).map(([x, y, g, r, m]: number[]) => ({ x, y, g: g ?? S.groups[0].id, r: r ?? Math.random(), m: m ? 1 : 0, id: S.nextId++ }));
+  S.points = (data.points || []).map(([x, y, g, r, m, pin]: number[]) => ({ x, y, g: g ?? S.groups[0].id, r: r ?? Math.random(), m: m ? 1 : 0, pin: pin ? 1 : 0, id: S.nextId++ }));
   S.markShape = data.markShape ? parseSvg(data.markShape.text, data.markShape.name) : null;
   S.sel.clear(); S.undo.length = 0; S.redo.length = 0;
   S.name = data.name || fileName.replace(/\.cellmesh$/i, '');
