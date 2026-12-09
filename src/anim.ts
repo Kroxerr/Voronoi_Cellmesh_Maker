@@ -14,6 +14,7 @@ export const AN = {
   radii: new Float64Array(0),             // frozen circle radii per point index (0 = no circle)
   rad: new Float64Array(0),               // radii for the current frame (with pulse)
   ids: [] as number[],                    // point id per index, to notice a rebuild
+  restLen: new Float64Array(0),           // designed length of every edge, for line stiffness
 };
 
 /* ---------- periodic smooth noise ---------- */
@@ -39,6 +40,31 @@ export function freeze() {
   AN.radii = new Float64Array(n);
   for (const c of S.L.circles) AN.radii[c.i] = c.r;
   AN.rad = AN.radii.slice();
+  const E = g.edges, m = E.length >> 1;
+  AN.restLen = new Float64Array(m);
+  for (let k = 0; k < m; k++) { const u = E[2 * k], v = E[2 * k + 1]; AN.restLen[k] = Math.hypot(AN.restX[v] - AN.restX[u], AN.restY[v] - AN.restY[u]); }
+}
+
+/** Pull every line back toward its designed length, so the mesh flexes at the joints instead of stretching like a fluid.
+ *  Stateless (starts from this frame's drift every time), so the loop stays seamless. Pinned points never move. */
+function stiffen(X: Float64Array, Y: Float64Array, w: Float64Array, breath: number) {
+  const k = Math.min(1, Math.max(0, P.aStiff)), E = S.G.graph.edges, L = AN.restLen, m = E.length >> 1;
+  if (k <= 0 || L.length !== m) return;
+  const iters = 16, s = 1 - Math.pow(1 - k, 1 / iters); // same overall strength whatever the iteration count
+  for (let it = 0; it < iters; it++) {
+    // alternate direction so no corner of the mesh is favoured
+    const fwd = (it & 1) === 0;
+    for (let q = 0; q < m; q++) {
+      const e = fwd ? q : m - 1 - q, u = E[2 * e], v = E[2 * e + 1], wu = w[u], wv = w[v], ws = wu + wv;
+      if (ws <= 0) continue;
+      const dx = X[v] - X[u], dy = Y[v] - Y[u], d = Math.hypot(dx, dy);
+      if (d < 1e-9) continue;
+      const target = L[e] * (1 + breath * ws * 0.5); // breathing still scales the lines
+      const c = ((d - target) / d) * (s / ws);
+      X[u] += dx * c * wu; Y[u] += dy * c * wu;
+      X[v] -= dx * c * wv; Y[v] -= dy * c * wv;
+    }
+  }
 }
 /** Put the mesh back at rest (leaving Animate). */
 export function thaw() {
@@ -82,6 +108,7 @@ export function poseAt(t: number) {
     X[i] = rx + w[i] * (dx * P.aAmp + (rx - cx) * breath);
     Y[i] = ry + w[i] * (dy * P.aAmp + (ry - cy) * breath);
   }
+  stiffen(X, Y, w, breath);
   for (let i = 0; i < n; i++) AN.rad[i] = AN.radii[i] * (1 + P.aPulse * Math.sin(th + hash(i, 7, sd) * TAU) * (pins.length ? 0.3 + 0.7 * w[i] : 1));
   AN.t = t;
 }

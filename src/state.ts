@@ -29,7 +29,7 @@ export const DEFAULTS = {
   mkFill: true, mkFillColor: '#a9d8ff', mkStroke: 0, mkStrokeColor: '#1e1e1e',
   mkNum: true, mkNumColor: '#1e1e1e', mkNumSize: 0.5, mkWeight: 400, mkRotateNum: true,
   // animation (idle loop)
-  aLoop: 6, aCycles: 1, aAmp: 14, aScale: 420, aBreath: 0.03, aJitter: 0.3, aReach: 400, aPulse: 0.08, aSeed: 1, aFps: 30,
+  aLoop: 6, aCycles: 1, aAmp: 14, aScale: 420, aBreath: 0.03, aJitter: 0.3, aStiff: 0, aReach: 400, aPulse: 0.08, aSeed: 1, aFps: 30,
   // gradient used by the gradient colour modes
   grad: [{ p: 0, c: '#1f45e6' }, { p: 0.5, c: '#e83c9e' }, { p: 1, c: '#ff5a1f' }],
   steps: 0, gradSrc: 'x',

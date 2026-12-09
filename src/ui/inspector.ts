@@ -37,6 +37,7 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; item
     { t: 'range', k: 'aAmp', label: 'Movement', min: 0, max: 150, step: 0.5, dirty: LK, title: 'How far joints drift, in px.' },
     { t: 'range', k: 'aScale', label: 'Wave size', min: 40, max: 2000, step: 10, dirty: LK, title: 'Large waves move whole areas together; small waves make neighbouring joints move differently.' },
     { t: 'range', k: 'aJitter', label: 'Joint wobble', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, title: 'Each joint also moves on its own.' },
+    { t: 'range', k: 'aStiff', label: 'Line stiffness', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, title: 'Keeps lines close to their designed length. Low feels fluid; high bends the mesh at the joints like a rigid frame.' },
     { t: 'range', k: 'aBreath', label: 'Breathing', min: 0, max: 0.25, step: 0.005, pct: true, dirty: LK, title: 'The mesh swells and shrinks around the pins, or around its centre with no pins.' },
     { t: 'range', k: 'aPulse', label: 'Circle pulse', min: 0, max: 0.5, step: 0.01, pct: true, dirty: LK },
     { t: 'range', k: 'aReach', label: 'Pin falloff', min: 0, max: 2000, step: 10, dirty: LK, title: 'Distance over which movement fades in around pinned points.' },
