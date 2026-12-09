@@ -2,6 +2,7 @@
 import { S, inval, LOOK } from '../state';
 import { gradLUT, GRAD_PRESETS, clamp } from '../color';
 import { h } from './dom';
+import { colorInput } from './colorpicker';
 
 const P = S.P;
 let gSel = 0;
@@ -9,7 +10,7 @@ let gSel = 0;
 export function gradientEditor(register: (f: () => void) => void) {
   const cnv = h('canvas', { width: 256, height: 1, 'aria-label': 'Gradient. Click to add a colour stop.' });
   const track = h('div', { class: 'gtrack' }, cnv);
-  const col = h('input', { type: 'color', 'aria-label': 'Stop colour' }) as HTMLInputElement;
+  const col = colorInput('Stop colour');
   const hex = h('input', { class: 'hex', 'aria-label': 'Stop colour hex', spellcheck: 'false' }) as HTMLInputElement;
   const pos = h('input', { class: 'inp num', type: 'number', min: 0, max: 100, step: 1, 'aria-label': 'Stop position in percent' }) as HTMLInputElement;
   const del = h('button', { class: 'icon-btn', type: 'button', title: 'Remove stop', 'aria-label': 'Remove stop', html: '<svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>' }) as HTMLButtonElement;

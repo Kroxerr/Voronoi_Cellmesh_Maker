@@ -6,6 +6,7 @@ import { gradientEditor } from './gradient';
 import { labelFont, useFontFile, forgetFont, parseSvg } from '../markers';
 import { pickFile } from '../platform';
 import { A } from './actions';
+import { colorInput } from './colorpicker';
 
 const P: any = S.P;
 const B = BUILD, LK = LOOK, PT = PAINT;
@@ -176,7 +177,7 @@ function rangeCtl(it: Item, id: string, onChange: () => void) {
 }
 
 function colorCtl(it: Item, id: string, onChange: () => void) {
-  const c = h('input', { type: 'color', id, 'aria-label': it.label }) as HTMLInputElement;
+  const c = colorInput(it.label, '#000000', { id });
   const hx = h('input', { class: 'hex', 'aria-label': it.label + ' hex', spellcheck: 'false' }) as HTMLInputElement;
   c.oninput = () => { P[it.k] = c.value; hx.value = c.value.slice(1); onChange(); };
   hx.onchange = () => { const v = '#' + hx.value.replace('#', ''); if (/^#[0-9a-f]{6}$/i.test(v)) { P[it.k] = v.toLowerCase(); c.value = P[it.k]; onChange(); } else hx.value = P[it.k].slice(1); };
@@ -228,7 +229,7 @@ function groupsCtl() {
     const counts = new Map<number, number>(); for (const p of S.points) counts.set(p.g, (counts.get(p.g) || 0) + 1);
     list.innerHTML = '';
     for (const g of S.groups) {
-      const sw = h('input', { type: 'color', value: g.color, 'aria-label': `${g.name} colour` }) as HTMLInputElement;
+      const sw = colorInput(`${g.name} colour`, g.color);
       sw.oninput = () => { g.color = sw.value; inval(LOOK); touch(); };
       sw.onclick = (e) => e.stopPropagation();
       const name = h('input', { class: 'gname', value: g.name, 'aria-label': 'Colour name', spellcheck: 'false' }) as HTMLInputElement;

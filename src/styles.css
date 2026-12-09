@@ -267,3 +267,33 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 .busy .pbar { height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
 .busy .pbar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .1s; }
 .busy .btn { align-self: flex-end; }
+
+/* ---------- colour picker ---------- */
+.cswatch { width: 18px; height: 18px; flex: none; padding: 0; border: 0; border-radius: 3px; cursor: pointer; background: var(--c, #000); box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+.cswatch:hover { box-shadow: inset 0 0 0 1px rgba(0,0,0,.3); }
+.cswatch[aria-expanded="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.grow-row .sw .cswatch { width: 20px; height: 20px; border-radius: 5px; display: block; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+.cpick { position: fixed; z-index: 60; width: 248px; background: var(--panel); border-radius: 12px; box-shadow: var(--shadow-pop); padding-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
+.cpick header { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.cpick header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpick .sv { position: relative; height: 196px; margin: 2px 12px 0; border-radius: 6px; cursor: crosshair; touch-action: none;
+  background: linear-gradient(to top, #000, rgba(0,0,0,0)), linear-gradient(to right, #fff, rgba(255,255,255,0)), var(--h); box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+.cpick .knob { position: absolute; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; background: var(--c); box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 1px 3px rgba(0,0,0,.3); transform: translate(-50%, -50%); outline: none; }
+.cpick .knob:focus-visible { box-shadow: 0 0 0 2px var(--accent), 0 1px 3px rgba(0,0,0,.3); }
+.cpick .crow { display: flex; align-items: center; gap: 8px; padding: 0 12px; }
+.cpick .hue { position: relative; flex: 1; height: 14px; border-radius: 7px; cursor: pointer; touch-action: none;
+  background: linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%); box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+.cpick .hue .knob { top: 50%; background: var(--h); }
+.cpick .icon-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.cpick .mode { width: 62px; flex: none; padding: 0 4px; cursor: pointer; }
+.cpick .fields { display: flex; gap: 4px; flex: 1; min-width: 0; }
+.cpick .fields .inp { flex: 1; min-width: 0; width: 0; padding: 0 6px; }
+.cpick .hexf { text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.cpick .csub { padding: 2px 12px 0; color: var(--fg-2); font-size: 11px; font-weight: 500; }
+.cpick .cswatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; padding: 0 12px; margin-top: -4px; }
+.cpick .cswatches:empty { display: none; }
+.cpick .cs { aspect-ratio: 1; border: 0; padding: 0; border-radius: 4px; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+.cpick .cs:hover { box-shadow: inset 0 0 0 1px rgba(0,0,0,.35); transform: scale(1.08); }
+body.sampling, body.sampling * { cursor: crosshair !important; }
+.empty-card .close { position: absolute; top: 10px; right: 10px; color: var(--fg-2); }
+.empty-card .close:hover { color: var(--fg); }

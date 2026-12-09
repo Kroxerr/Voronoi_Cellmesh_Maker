@@ -3,6 +3,7 @@ import { h, icon } from './dom';
 import { recents, Recent } from '../project';
 import { isDesktop } from '../platform';
 import { clamp } from '../color';
+import { colorInput } from './colorpicker';
 
 export interface NewCanvas { name: string; W: number; H: number; bg: string; transparent: boolean }
 
@@ -25,7 +26,7 @@ export function mountStart(root: HTMLElement, on: { create: (c: NewCanvas) => vo
   const wIn = h('input', { class: 'inp num', type: 'number', min: 16, max: 16000, value: W, 'aria-label': 'Width in pixels' }) as HTMLInputElement;
   const hIn = h('input', { class: 'inp num', type: 'number', min: 16, max: 16000, value: H, 'aria-label': 'Height in pixels' }) as HTMLInputElement;
   const nameIn = h('input', { class: 'inp', value: 'Untitled', 'aria-label': 'Canvas name', spellcheck: 'false', style: { width: '100%' } }) as HTMLInputElement;
-  const bgIn = h('input', { type: 'color', value: '#ffffff', 'aria-label': 'Background colour' }) as HTMLInputElement;
+  const bgIn = colorInput('Background colour', '#ffffff');
   const bgHex = h('input', { class: 'hex', value: 'FFFFFF', 'aria-label': 'Background hex', spellcheck: 'false' }) as HTMLInputElement;
   const transIn = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const grid = h('div', { class: 'presets', role: 'group', 'aria-label': 'Canvas size presets' });

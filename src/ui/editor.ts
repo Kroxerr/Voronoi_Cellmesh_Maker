@@ -77,7 +77,9 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   const hint = h('div', { class: 'hint-bar' });
   const statMeta = h('div', { class: 'meta' }), statBar = h('div', { class: 'bar' }), statLegend = h('div', { class: 'legend' });
   const stats = h('div', { class: 'statbar', 'aria-live': 'polite' }, statMeta, statBar, statLegend);
+  let emptyClosed = false;
   const empty = h('div', { class: 'empty-card' },
+    h('button', { class: 'icon-btn sm close', type: 'button', title: 'Close', 'aria-label': 'Close and start painting', html: icon('close'), onclick: () => { emptyClosed = true; updateChrome(); } }),
     h('div', { class: 'ic', html: `<svg viewBox="0 0 24 24">${TOOL_ICONS.brush}</svg>` }),
     h('div', {}, h('h3', {}, 'Paint points to grow a mesh'), h('p', {}, 'Drag on the canvas with the brush. Points connect to their neighbours as you paint. Pick a colour in Colours on the right before painting each area.')),
     h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: () => A.example() }, 'Try an example')));
@@ -259,7 +261,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
 
   const onKey = (e: KeyboardEvent) => {
     const tgt = e.target as HTMLElement, k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
-    if (document.querySelector('.scrim, .menu')) return;
+    if (document.querySelector('.scrim, .menu, .cpick')) return;
     const typing = tgt.matches('input:not([type=checkbox]):not([type=range]):not([type=color]),select,textarea');
     if (typing && !(mod && ['s', 'o', 'n', 'e'].includes(k))) return;
     if (e.code === 'Space') { S.spaceDown = true; if (!S.drag) cv.style.cursor = 'grab'; e.preventDefault(); return; }
@@ -309,7 +311,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     dot.hidden = !S.modified;
     undoBtn.toggleAttribute('disabled', !S.undo.length); redoBtn.toggleAttribute('disabled', !S.redo.length);
     const isEmpty = S.points.length === 0, anim = S.mode === 'animate';
-    empty.hidden = !isEmpty || !!S.drag || anim;
+    empty.hidden = emptyClosed || !isEmpty || !!S.drag || anim;
     stats.hidden = isEmpty || anim;
     playbar.hidden = !anim;
     modeSeg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.mode === S.mode)));
@@ -402,9 +404,10 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     ids.forEach((id, i) => paintPath(path.slice(Math.max(0, i * seg - 1), (i + 1) * seg), id, 'scatter', m * 0.17));
     P.bSpacing = keepSpacing;
     S.activeGroup = ids[0];
-    applyPreset(2); // Nodes
-    inval(BUILD); emit(); renderHint();
-    toast('Example painted with the Nodes look. Try the other looks in the panel.');
+    applyPreset(2); // Nodes look, but on warm off-white paper with dark lines
+    Object.assign(P, { bg: '#f6f4ef', transparent: false, lColor: '#1e1e1e', lAlpha: 0.8 });
+    syncInspector(); inval(BUILD); emit(); renderHint();
+    toast('Example painted. Try the looks in the panel.');
   };
   A.resizeArtboard = (w, hh) => {
     if (w === P.W && hh === P.H) return;
