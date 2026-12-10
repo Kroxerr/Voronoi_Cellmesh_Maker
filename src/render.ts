@@ -1,44 +1,87 @@
 // Canvas drawing: the artwork (shared by viewport and PNG export) and editor overlays.
-import { S, groupById } from './state';
+import { S, groupById, withObject, is3D } from './state';
 import { drawMarkers } from './markers';
+import { objModel } from './engine';
+import { makeView, project } from './core/space';
 
 const P = S.P;
 const TAU = Math.PI * 2;
 export const UI = { accent: '#0d99ff', s3: '#ffa629', s4: '#14ae5c', s5: '#9747ff', s6: '#f24822' };
 
-function drawCircles(g: CanvasRenderingContext2D) {
-  const L = S.L; if (!P.cOn || !L.circleGroups.size) return;
+const LV = 9; // highest highlight level (see engine LEVELS)
+function drawCircles(g: CanvasRenderingContext2D, groups: Map<string, Path2D>, am: number) {
+  if (!P.cOn || !groups.size) return;
   g.save();
   g.globalCompositeOperation = P.cBlend as GlobalCompositeOperation;
-  g.globalAlpha = P.cAlpha;
-  for (const [c, p] of L.circleGroups) { g.fillStyle = c; g.fill(p); }
-  if (P.cRing > 0) { g.globalCompositeOperation = 'source-over'; g.lineWidth = P.cRing; g.strokeStyle = P.lColor; for (const [, p] of L.circleGroups) g.stroke(p); }
+  g.globalAlpha = P.cAlpha * am;
+  for (const [c, p] of groups) { g.fillStyle = c; g.fill(p); }
+  if (P.cRing > 0) { g.globalCompositeOperation = 'source-over'; g.lineWidth = P.cRing; g.strokeStyle = P.lColor; for (const [, p] of groups) g.stroke(p); }
   g.restore();
 }
-function drawLines(g: CanvasRenderingContext2D) {
-  const L = S.L; if (!P.lOn || P.lWidth <= 0 || P.lAlpha <= 0) return;
+/** Line width for a highlight level (animated signal and flow make lit lines a little bolder). */
+export const lineWidthAt = (lv: number) => P.lWidth * (1 + (lv ? P.aGlow * (lv / LV) : 0));
+function drawLines(g: CanvasRenderingContext2D, paths: [string, boolean, Path2D, number][], am: number) {
+  if (!P.lOn || P.lWidth <= 0 || P.lAlpha <= 0) return;
   g.save();
-  g.lineJoin = 'round'; g.lineCap = 'round'; g.lineWidth = P.lWidth; g.globalAlpha = P.lAlpha;
-  for (const [c, dash, p] of L.linePaths) { g.setLineDash(dash ? [P.lWidth * 4, P.lWidth * 3] : []); g.strokeStyle = c; g.stroke(p); }
+  g.lineJoin = 'round'; g.lineCap = 'round'; g.globalAlpha = P.lAlpha * am;
+  for (const [c, dash, p, lv] of paths) { const w = lineWidthAt(lv); g.lineWidth = w; g.setLineDash(dash ? [w * 4, w * 3] : []); g.strokeStyle = c; g.stroke(p); }
   g.restore();
 }
+function drawFaces(g: CanvasRenderingContext2D, groups: Map<string, Path2D>, am: number) {
+  if (P.fFill === 'none' || !groups.size) return;
+  g.save(); g.globalAlpha = P.fAlpha * am;
+  for (const [c, p] of groups) { g.fillStyle = c; g.fill(p); }
+  g.restore();
+}
+function drawLayer(g: CanvasRenderingContext2D, L: any, am: number, markers: boolean) {
+  drawFaces(g, L.faceGroups, am);
+  if (P.cOrder === 'below') { drawCircles(g, L.circleGroups, am); drawLines(g, L.linePaths, am); } else { drawLines(g, L.linePaths, am); drawCircles(g, L.circleGroups, am); }
+  if (markers) drawMarkers(g, false);
+}
+/** The loaded object's artwork. Parts hidden behind a 3D model are drawn first, faded by its culled opacity. */
 function drawArt(g: CanvasRenderingContext2D) {
-  const L = S.L;
-  if (P.fFill !== 'none' && L.faceGroups.size) {
-    g.save(); g.globalAlpha = P.fAlpha;
-    for (const [c, p] of L.faceGroups) { g.fillStyle = c; g.fill(p); }
-    g.restore();
-  }
-  if (P.cOrder === 'below') { drawCircles(g); drawLines(g); } else { drawLines(g); drawCircles(g); }
-  drawMarkers(g);
+  const L = S.L; if (!L) return;
+  if (L.cull && P.cullAlpha > 0) { drawLayer(g, L.cull, P.cullAlpha, false); if (P.mkOn) { g.save(); g.globalAlpha = P.cullAlpha; drawMarkers(g, true); g.restore(); } }
+  drawLayer(g, L, 1, true);
 }
 
-/** Background + artwork, in world space, clipped to the canvas. */
+/** Flat-shaded preview of a 3D object's model (editor viewport only, never exported). */
+function drawModel(g: CanvasRenderingContext2D) {
+  const m = objModel(), V = makeView(P), n = m.pos.length / 3, sx = new Float64Array(n), sy = new Float64Array(n), vz = new Float64Array(n), o = [0, 0, 0, 0];
+  for (let i = 0; i < n; i++) { project(V, m.pos[3 * i], m.pos[3 * i + 1], m.pos[3 * i + 2], o); sx[i] = o[0]; sy[i] = o[1]; vz[i] = o[2]; }
+  const I = m.idx, t = I.length / 3, order: number[] = [], depth = new Float64Array(t), R = V.R;
+  for (let f = 0; f < t; f++) {
+    const a = I[3 * f], b = I[3 * f + 1], c = I[3 * f + 2];
+    // screen y points down, so front faces wind clockwise here
+    if ((sx[b] - sx[a]) * (sy[c] - sy[a]) - (sy[b] - sy[a]) * (sx[c] - sx[a]) >= 0) continue;
+    depth[f] = vz[a] + vz[b] + vz[c]; order.push(f);
+  }
+  order.sort((p, q) => depth[p] - depth[q]);
+  const L = [-0.45, 0.6, 0.66], base = [226, 228, 232];
+  g.save(); g.globalAlpha = P.m3Alpha; g.lineJoin = 'round'; g.lineWidth = 0.8 / S.cam.s;
+  for (const f of order) {
+    const nx = m.fn[3 * f], ny = m.fn[3 * f + 1], nz = m.fn[3 * f + 2];
+    const wx = R[0] * nx + R[1] * ny + R[2] * nz, wy = R[3] * nx + R[4] * ny + R[5] * nz, wz = R[6] * nx + R[7] * ny + R[8] * nz;
+    const sh = 0.6 + 0.4 * Math.max(0, wx * L[0] + wy * L[1] + wz * L[2]);
+    const col = `rgb(${Math.round(base[0] * sh)},${Math.round(base[1] * sh)},${Math.round(base[2] * sh)})`;
+    const a = I[3 * f], b = I[3 * f + 1], c = I[3 * f + 2];
+    g.beginPath(); g.moveTo(sx[a], sy[a]); g.lineTo(sx[b], sy[b]); g.lineTo(sx[c], sy[c]); g.closePath();
+    g.fillStyle = col; g.strokeStyle = col; g.fill(); g.stroke();
+  }
+  g.restore();
+}
+
+/** Background + every visible object (bottom to top), in world space, clipped to the canvas. */
 export function renderAll(g: CanvasRenderingContext2D) {
   if (!P.transparent) { g.fillStyle = P.bg; g.fillRect(0, 0, P.W, P.H); }
   g.save(); g.beginPath(); g.rect(0, 0, P.W, P.H); g.clip();
-  // blend modes act on what's below, so composite the art in its own layer over the background
-  drawArt(g);
+  for (const o of S.objects) {
+    if (!o.visible) continue;
+    withObject(o, () => {
+      if (S.viewportDraw && o.kind === '3d' && P.m3Show) drawModel(g);
+      drawArt(g);
+    });
+  }
   g.restore();
 }
 
@@ -55,7 +98,7 @@ export function paintViewport(ctx: CanvasRenderingContext2D) {
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, P.W, P.H);
   ctx.restore();
   if (P.transparent) { const c = 24; ctx.fillStyle = '#f0f0f0'; for (let y = 0; y < P.H; y += c) for (let x = ((y / c) & 1) * c; x < P.W; x += 2 * c) ctx.fillRect(x, y, Math.min(c, P.W - x), Math.min(c, P.H - y)); }
-  renderAll(ctx);
+  S.viewportDraw = true; renderAll(ctx); S.viewportDraw = false;
   overlay(ctx);
   ctx.lineWidth = 1 / cam.s; ctx.strokeStyle = 'rgba(0,0,0,.1)'; ctx.strokeRect(0, 0, P.W, P.H);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -87,6 +130,14 @@ function overlay(g: CanvasRenderingContext2D) {
       g.beginPath(); g.arc(X[i], Y[i], 6 * k, 0, TAU); g.fillStyle = '#ffffff'; g.fill(); g.lineWidth = 2 * k; g.strokeStyle = UI.accent; g.stroke();
       g.beginPath(); g.arc(X[i], Y[i], 2.2 * k, 0, TAU); g.fillStyle = UI.accent; g.fill();
     });
+    return;
+  }
+  if (is3D()) {
+    // 3D: show the joints the model doesn't hide
+    if (!P.showHandles) return;
+    const G = S.G, v = G?.view; if (!G || !v) return;
+    g.lineWidth = 1.25 * k; g.fillStyle = '#ffffff'; g.strokeStyle = UI.accent;
+    for (let i = 0; i < G.graph.X.length; i++) { if (!v.vis[i]) continue; g.beginPath(); g.arc(G.graph.X[i], G.graph.Y[i], 3 * k, 0, TAU); g.fill(); g.stroke(); }
     return;
   }
   if (P.showHandles || S.sel.size || S.tool === 'select') {

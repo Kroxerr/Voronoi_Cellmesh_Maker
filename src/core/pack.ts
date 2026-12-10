@@ -20,15 +20,16 @@ class Heap {
  * @param gap    minimum space left between touching circles
  * @param rate   growth rate per circle (1 = uniform)
  * @param maxR   largest allowed radius (Infinity for none)
+ * @param Z      optional third coordinate (3D objects pack in model space)
  */
-export function packRadii(X: ArrayLike<number>, Y: ArrayLike<number>, del: number[], gap: number, rate: Float64Array, maxR: number) {
+export function packRadii(X: ArrayLike<number>, Y: ArrayLike<number>, del: number[], gap: number, rate: Float64Array, maxR: number, Z?: ArrayLike<number>) {
   const n = X.length, r = new Float64Array(n), frozen = new Uint8Array(n);
   if (!n) return r;
   const nb1: number[][] = Array.from({ length: n }, () => []);
   for (let k = 0; k < del.length; k += 2) { nb1[del[k]].push(del[k + 1]); nb1[del[k + 1]].push(del[k]); }
   // two rings of neighbours: a big neighbour of a neighbour can be the first contact
   const nb: number[][] = nb1.map((l, i) => { const s = new Set<number>(l); for (const j of l) for (const k of nb1[j]) if (k !== i) s.add(k); return [...s]; });
-  const dist = (i: number, j: number) => Math.hypot(X[i] - X[j], Y[i] - Y[j]);
+  const dist = Z ? (i: number, j: number) => Math.hypot(X[i] - X[j], Y[i] - Y[j], Z[i] - Z[j]) : (i: number, j: number) => Math.hypot(X[i] - X[j], Y[i] - Y[j]);
   const heap = new Heap();
   for (let i = 0; i < n; i++) {
     if (isFinite(maxR)) heap.push([maxR / rate[i], i, -1, 2]);

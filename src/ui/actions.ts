@@ -15,4 +15,9 @@ export const A: {
   pinOuter: () => void;
   exportVideo: () => void;
   exportFrames: () => void;
+  fillSurface: () => void;
+  objectChanged: () => void;
+  importOBJ: () => void;
+  snapShape: () => void;
+  refreshAnim: () => void;
 } = {} as any;

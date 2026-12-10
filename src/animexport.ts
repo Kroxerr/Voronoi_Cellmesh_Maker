@@ -1,8 +1,14 @@
 // Animation export: one seamless loop as WebM video or as a zip of PNG frames (keeps transparency).
-import { S } from './state';
+import { S, withObject } from './state';
 import { AN, poseAt } from './anim';
 import { computeLookNow } from './engine';
 import { renderAll } from './render';
+
+/** Pose every object at time t and recompute its look. */
+export function poseAll(t: number) {
+  for (const o of S.objects) withObject(o, () => { if (S.AD.ready) { poseAt(t); computeLookNow(); } });
+  AN.t = t;
+}
 
 const P = S.P;
 
@@ -13,7 +19,7 @@ function frameCanvas(scale: number) {
 }
 /** Draw the loop at time t into c. */
 function drawFrame(c: HTMLCanvasElement, t: number, scale: number) {
-  poseAt(t); computeLookNow();
+  poseAll(t);
   const g = c.getContext('2d')!;
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height);
   g.setTransform(scale, 0, 0, scale, 0, 0);
@@ -48,7 +54,7 @@ export async function exportWebM(scale: number, progress: (f: number) => void, c
   }
   rec.stop(); await done;
   stream.getTracks().forEach((t) => t.stop());
-  poseAt(keep); computeLookNow();
+  poseAll(keep);
   if (cancelled()) return null;
   return new Blob(chunks, { type: 'video/webm' });
 }
@@ -86,6 +92,6 @@ export async function exportPNGZip(scale: number, base: string, progress: (f: nu
     files.push({ name: `${base}_${String(f).padStart(digits, '0')}.png`, data: new Uint8Array(await blob.arrayBuffer()) });
     progress((f + 1) / n);
   }
-  poseAt(keep); computeLookNow();
+  poseAll(keep);
   return cancelled() ? null : zip(files);
 }

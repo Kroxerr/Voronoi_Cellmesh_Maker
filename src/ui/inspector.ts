@@ -1,5 +1,9 @@
 // Right-hand properties panel, built from a schema. Each control writes S.P and invalidates the right pipeline stage.
-import { S, inval, touch, emit, snapshot, addGroup, BUILD, LOOK, PAINT } from '../state';
+import { S, inval, touch, emit, snapshot, addGroup, is3D, makeObject, addObject, setActive, syncObj, withObject, clone, Obj, BUILD, LOOK, PAINT } from '../state';
+import { objModel, invalAll } from '../engine';
+import { SHAPES3, parseOBJ } from '../core/space';
+import { snapToModel } from '../brush';
+import { popupMenu } from './dom';
 import { clamp } from '../color';
 import { h, icon, toast } from './dom';
 import { gradientEditor } from './gradient';
@@ -14,36 +18,67 @@ const usesGrad = () => P.cColorMode === 'gradient' || P.lColorMode === 'gradient
 const styled = () => P.round > 0 || P.inset > 0;
 const COLOR_MODES = [['group', 'Colour group'], ['solid', 'Single colour'], ['gradient', 'Gradient']];
 
-/** Look presets matching the reference styles. They only change look settings (and bridges for Network). */
-export const PRESETS: { name: string; tip: string; set: Record<string, any> }[] = [
-  { name: 'Wire', tip: 'White wireframe on blue', set: { bg: '#2b22d8', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#ffffff', lWidth: 1.6, lAlpha: 0.95, cOn: false, fFill: 'none', round: 0, inset: 0 } },
-  { name: 'Network', tip: 'Wireframe with nodes and bridges between clusters', set: { bg: '#2b22d8', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#ffffff', lWidth: 1.4, lAlpha: 0.95, cOn: true, cSizeMode: 'fixed', cSize: 4, cVar: 0, cColorMode: 'solid', cColor: '#ffffff', cAlpha: 1, cBlend: 'source-over', cRing: 0, cOrder: 'above', fFill: 'none', round: 0, inset: 0, bridges: true } },
-  { name: 'Nodes', tip: 'Coloured circles on every point, thin white mesh on black', set: { bg: '#000000', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#ffffff', lWidth: 1.2, lAlpha: 0.85, cOn: true, cSizeMode: 'fit', cFit: 0.95, cVar: 0.4, cColorMode: 'group', cAlpha: 0.92, cBlend: 'source-over', cRing: 0, cOrder: 'below', fFill: 'none', round: 0, inset: 0 } },
-  { name: 'Packed', tip: 'Circles grow until they touch, with a small gap', set: { bg: '#000000', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#ffffff', lWidth: 1, lAlpha: 0.7, cOn: true, cSizeMode: 'pack', cGap: 4, cGrowVar: 0.35, cMaxR: 0, cColorMode: 'group', cAlpha: 1, cBlend: 'source-over', cRing: 0, cOrder: 'below', fFill: 'none', round: 0, inset: 0 } },
-  { name: 'Cells', tip: 'Filled faces with rounded corners and gaps', set: { bg: '#ffffff', transparent: false, lOn: false, cOn: false, fFill: 'group', fAlpha: 1, round: 0.55, roundMax: 60, inset: 6 } },
-  { name: 'Ink', tip: 'Black lines and dots on white', set: { bg: '#ffffff', transparent: false, lOn: true, lColorMode: 'solid', lColor: '#1e1e1e', lWidth: 1.25, lAlpha: 1, cOn: true, cSizeMode: 'fixed', cSize: 3, cVar: 0, cColorMode: 'solid', cColor: '#1e1e1e', cAlpha: 1, cBlend: 'source-over', cRing: 0, cOrder: 'above', fFill: 'none', round: 0, inset: 0 } },
+/** Look presets. They change the style (what's shown, sizes, widths) but keep your colours, colour modes and background.
+ *  Looks with single-colour dots take the line colour for them, so the dots always show on your background. */
+export const PRESETS: { name: string; tip: string; dotsMatchLines?: boolean; set: Record<string, any> }[] = [
+  { name: 'Wire', tip: 'Mesh lines only', set: { lOn: true, lWidth: 1.6, lAlpha: 0.95, cOn: false, fFill: 'none', round: 0, inset: 0 } },
+  { name: 'Network', tip: 'Wireframe with nodes and bridges between clusters', dotsMatchLines: true, set: { lOn: true, lWidth: 1.4, lAlpha: 0.95, cOn: true, cSizeMode: 'fixed', cSize: 4, cVar: 0, cColorMode: 'solid', cAlpha: 1, cBlend: 'source-over', cRing: 0, cOrder: 'above', fFill: 'none', round: 0, inset: 0, bridges: true } },
+  { name: 'Nodes', tip: 'Circles in the colour-group colours on every point, with a thin mesh', set: { lOn: true, lWidth: 1.2, lAlpha: 0.85, cOn: true, cSizeMode: 'fit', cFit: 0.95, cVar: 0.4, cColorMode: 'group', cAlpha: 0.92, cBlend: 'source-over', cRing: 0, cOrder: 'below', fFill: 'none', round: 0, inset: 0 } },
+  { name: 'Packed', tip: 'Circles grow until they touch, with a small gap', set: { lOn: true, lWidth: 1, lAlpha: 0.7, cOn: true, cSizeMode: 'pack', cGap: 4, cGrowVar: 0.35, cMaxR: 0, cColorMode: 'group', cAlpha: 1, cBlend: 'source-over', cRing: 0, cOrder: 'below', fFill: 'none', round: 0, inset: 0 } },
+  { name: 'Cells', tip: 'Filled faces with rounded corners and gaps', set: { lOn: false, cOn: false, fFill: 'group', fAlpha: 1, round: 0.55, roundMax: 60, inset: 6 } },
+  { name: 'Ink', tip: 'Crisp lines with small dots on top', dotsMatchLines: true, set: { lOn: true, lWidth: 1.25, lAlpha: 1, cOn: true, cSizeMode: 'fixed', cSize: 3, cVar: 0, cColorMode: 'solid', cAlpha: 1, cBlend: 'source-over', cRing: 0, cOrder: 'above', fFill: 'none', round: 0, inset: 0 } },
 ];
 export function applyPreset(i: number) {
   const set = PRESETS[i].set, rebuild = 'bridges' in set && set.bridges !== P.bridges;
-  Object.assign(P, set); syncInspector(); inval(rebuild ? BUILD : LOOK); touch();
+  Object.assign(P, set);
+  if (PRESETS[i].dotsMatchLines) P.cColor = P.lColor;
+  syncInspector(); inval(rebuild ? BUILD : LOOK); touch();
 }
 
 type Item = Record<string, any>;
-const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; items: Item[] }[] = [
+const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind?: string; items: Item[] }[] = [
+  { id: 'objects', title: 'Objects', mode: 'both', items: [{ t: 'objects' }] },
   { id: 'anim', title: 'Animation', mode: 'animate', items: [
-    { t: 'note', id: 'pinNote', html: '' },
-    { t: 'buttons', items: [['Pin tool', () => A.setTool('pin')], ['Pin outline', () => A.pinOuter()], ['Clear pins', () => A.clearPins()]] },
+    { t: 'select', k: 'aMode', label: 'Motion', opts: [['signal', 'Signal'], ['build', 'Build'], ['flow', 'Edge flow'], ['step', 'Step'], ['drift', 'Drift']], dirty: LK, after: () => A.refreshAnim() },
+    { t: 'note', html: 'Pulses travel along the lines from start points and light up joints as they pass. The mesh itself stays still.', show: () => P.aMode === 'signal' },
+    { t: 'note', html: 'Lines draw themselves in from the start points, joints pop in, everything holds, then retracts.', show: () => P.aMode === 'build' },
+    { t: 'note', html: 'Highlights slide along edge loops: rows of lines that run straight through joints with four connections.', show: () => P.aMode === 'flow' },
+    { t: 'note', html: 'Joints jump to new spots on a beat with snappy easing, then hold.', show: () => P.aMode === 'step' },
+    { t: 'note', html: 'The original organic motion: joints drift on smooth waves.', show: () => P.aMode === 'drift' },
+    { t: 'note', id: 'pinNote', html: '', show: () => P.aMode !== 'flow' },
+    { t: 'buttons', items: [['Pin tool', () => A.setTool('pin')], ['Pin outline', () => A.pinOuter()], ['Clear pins', () => A.clearPins()]], show: () => P.aMode !== 'flow' },
     { t: 'range', k: 'aLoop', label: 'Loop length', min: 1, max: 30, step: 0.5, unit: 's', dirty: LK },
-    { t: 'range', k: 'aCycles', label: 'Speed', min: 1, max: 6, step: 1, dirty: LK, title: 'Waves per loop. Higher is faster and still loops seamlessly.' },
-    { t: 'range', k: 'aAmp', label: 'Movement', min: 0, max: 150, step: 0.5, dirty: LK, title: 'How far joints drift, in px.' },
-    { t: 'range', k: 'aScale', label: 'Wave size', min: 40, max: 2000, step: 10, dirty: LK, title: 'Large waves move whole areas together; small waves make neighbouring joints move differently.' },
-    { t: 'range', k: 'aJitter', label: 'Joint wobble', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, title: 'Each joint also moves on its own.' },
-    { t: 'range', k: 'aStiff', label: 'Line stiffness', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, title: 'Keeps lines close to their designed length. Low feels fluid; high bends the mesh at the joints like a rigid frame.' },
-    { t: 'range', k: 'aBreath', label: 'Breathing', min: 0, max: 0.25, step: 0.005, pct: true, dirty: LK, title: 'The mesh swells and shrinks around the pins, or around its centre with no pins.' },
-    { t: 'range', k: 'aPulse', label: 'Circle pulse', min: 0, max: 0.5, step: 0.01, pct: true, dirty: LK },
-    { t: 'range', k: 'aReach', label: 'Pin falloff', min: 0, max: 2000, step: 10, dirty: LK, title: 'Distance over which movement fades in around pinned points.' },
+    { t: 'range', k: 'aCycles', label: 'Speed', min: 1, max: 6, step: 1, dirty: LK, title: 'Repeats per loop. Higher is faster and still loops seamlessly.' },
+    // signal
+    { t: 'range', k: 'aSources', label: 'Start points', min: 1, max: 12, step: 1, dirty: LK, show: () => (P.aMode === 'signal' || P.aMode === 'build') && !S.points.some((p) => p.pin), title: 'Where pulses start when nothing is pinned. Pinned points are the start points otherwise.' },
+    { t: 'range', k: 'aWidth', label: 'Pulse length', min: 0.03, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'signal' },
+    { t: 'range', k: 'aSpread', label: 'Travel time', min: 0.1, max: 4, step: 0.05, unit: '×', dirty: LK, show: () => P.aMode === 'signal', title: 'How long a pulse takes to cross the mesh, in repeats. Above 1, several pulses are on their way at once.' },
+    // build
+    { t: 'range', k: 'aHold', label: 'Hold', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'build', title: 'Share of the loop the finished mesh stays on screen.' },
+    { t: 'range', k: 'aEdgeDur', label: 'Line draw time', min: 0.02, max: 0.9, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'build', title: 'How long each line takes to draw. Short is a crisp sweep, long overlaps more.' },
+    // flow
+    { t: 'range', k: 'aDensity', label: 'Loops lit', min: 0.02, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'flow' },
+    { t: 'range', k: 'aTail', label: 'Trail length', min: 0.5, max: 30, step: 0.5, dirty: LK, show: () => P.aMode === 'flow', title: 'In lines.' },
+    // step
+    { t: 'range', k: 'aBeats', label: 'Beats', min: 1, max: 16, step: 1, dirty: LK, show: () => P.aMode === 'step', title: 'Moves per repeat.' },
+    { t: 'range', k: 'aShare', label: 'Joints moving', min: 0.02, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'step', title: 'Share of joints that move on each beat.' },
+    { t: 'range', k: 'aSnap', label: 'Move time', min: 0.05, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'step', title: 'Share of each beat spent moving. The rest holds still.' },
+    { t: 'check', k: 'aOvershoot', label: 'Overshoot and settle', dirty: LK, show: () => P.aMode === 'step' },
+    // step + drift
+    { t: 'range', k: 'aAmp', label: 'Distance', min: 0, max: 150, step: 0.5, dirty: LK, show: () => P.aMode === 'step' || P.aMode === 'drift', title: 'How far joints move, in px.' },
+    { t: 'range', k: 'aScale', label: 'Wave size', min: 40, max: 2000, step: 10, dirty: LK, show: () => P.aMode === 'drift', title: 'Large waves move whole areas together; small waves make neighbouring joints move differently.' },
+    { t: 'range', k: 'aJitter', label: 'Joint wobble', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'drift' },
+    { t: 'range', k: 'aStiff', label: 'Line stiffness', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'step' || P.aMode === 'drift', title: 'Keeps lines close to their designed length, so the mesh bends at the joints instead of stretching.' },
+    { t: 'range', k: 'aBreath', label: 'Breathing', min: 0, max: 0.25, step: 0.005, pct: true, dirty: LK, show: () => P.aMode === 'drift' },
+    { t: 'range', k: 'aPulse', label: 'Circle pulse', min: 0, max: 0.5, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'drift' },
+    { t: 'range', k: 'aReach', label: 'Pin falloff', min: 0, max: 2000, step: 10, dirty: LK, show: () => P.aMode === 'step' || P.aMode === 'drift', title: 'Distance over which movement fades in around pinned points.' },
+    // highlight look
+    { t: 'color', k: 'aHi', label: 'Highlight', dirty: LK, show: () => P.aMode === 'signal' || P.aMode === 'flow' },
+    { t: 'range', k: 'aDim', label: 'Dim the rest', min: 0, max: 0.95, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'signal' || P.aMode === 'flow', title: 'Fades unlit lines and joints toward the background so the highlight stands out.' },
+    { t: 'range', k: 'aGlow', label: 'Line boost', min: 0, max: 3, step: 0.05, pct: true, dirty: LK, show: () => P.aMode === 'signal' || P.aMode === 'flow', title: 'Lit lines get this much wider.' },
+    { t: 'range', k: 'aBump', label: 'Joint grow', min: 0, max: 2, step: 0.05, pct: true, dirty: LK, show: () => P.aMode === 'signal' || P.aMode === 'flow', title: 'Lit circles grow by this much.' },
     { t: 'range', k: 'aSeed', label: 'Seed', min: 1, max: 999, step: 1, dirty: LK },
-    { t: 'note', html: 'The mesh, sizes and look stay as designed while animating. Switch back to <b>Design</b> to change them.' },
+    { t: 'note', html: 'Each object has its own motion: pick one in Objects. The mesh, sizes and look stay as designed while animating; switch back to <b>Design</b> to change them.' },
   ] },
   { id: 'animexport', title: 'Export animation', mode: 'animate', items: [
     { t: 'select', k: 'aFps', label: 'Frame rate', opts: [['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], num: true },
@@ -55,6 +90,21 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; item
     { t: 'size' },
     { t: 'color', k: 'bg', label: 'Background', dirty: PT },
     { t: 'check', k: 'transparent', label: 'Transparent background', dirty: PT },
+  ] },
+  { id: 'shape3', title: '3D shape', kind: '3d', items: [
+    { t: 'select', k: 'shape', label: 'Shape', opts: [...SHAPES3, ['custom', 'Imported model']], dirty: B, after: () => { if (P.shape === 'custom' && !S.obj.custom) { A.importOBJ(); return; } A.snapShape(); } },
+    { t: 'buttons', items: [['Import OBJ…', () => A.importOBJ()], ['Fill surface', () => A.fillSurface()]] },
+    { t: 'note', id: 'objNote', html: '' },
+    { t: 'range', k: 'oRx', label: 'Tilt', min: -90, max: 90, step: 1, unit: '°', dirty: LK },
+    { t: 'range', k: 'oRy', label: 'Turn', min: -180, max: 180, step: 1, unit: '°', dirty: LK },
+    { t: 'range', k: 'oRz', label: 'Roll', min: -180, max: 180, step: 1, unit: '°', dirty: LK },
+    { t: 'range', k: 'oPersp', label: 'Perspective', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, title: '0 is flat (orthographic), 100 is a wide-angle close-up.' },
+    { t: 'range', k: 'oSize', label: 'Size', min: 40, max: 6000, step: 1, dirty: LK, title: 'Alt+scroll on the canvas also resizes.' },
+    { t: 'range', k: 'oX', label: 'X', min: -2000, max: 8000, step: 1, dirty: LK },
+    { t: 'range', k: 'oY', label: 'Y', min: -2000, max: 8000, step: 1, dirty: LK },
+    { t: 'range', k: 'cullAlpha', label: 'Culled opacity', min: 0, max: 1, step: 0.01, pct: true, dirty: PT, title: 'Lines, circles and faces behind the model. 0 hides them, 100 shows them like the rest. They export as their own group.' },
+    { t: 'check', k: 'm3Show', label: 'Show model while editing', dirty: PT, title: 'The model is only a painting guide. It never exports.' },
+    { t: 'range', k: 'm3Alpha', label: 'Model opacity', min: 0.05, max: 1, step: 0.01, pct: true, dirty: PT, show: () => P.m3Show },
   ] },
   { id: 'groups', title: 'Colours', items: [{ t: 'groups' }] },
   { id: 'brush', title: 'Brushes', items: [
@@ -76,7 +126,7 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; item
     { t: 'range', k: 'quadAmt', label: 'Quads', min: 0, max: 1, step: 0.01, pct: true, dirty: B, title: 'Share of triangle pairs merged into quads.' },
     { t: 'range', k: 'pentAmt', label: 'Pentagons', min: 0, max: 1, step: 0.01, pct: true, dirty: B, title: 'Share of leftover triangles merged into pentagons.' },
     { t: 'range', k: 'mergeChaos', label: 'Merge chaos', min: 0, max: 1, step: 0.01, pct: true, dirty: B },
-    { t: 'range', k: 'relax', label: 'Relax', min: 0, max: 1, step: 0.01, pct: true, dirty: B, title: 'Smooths vertex positions along the mesh.' },
+    { t: 'range', k: 'relax', label: 'Relax', min: 0, max: 1, step: 0.01, pct: true, dirty: B, title: 'Smooths vertex positions along the mesh.', show: () => !is3D() },
     { t: 'check', k: 'crossGroups', label: 'Connect different colours', dirty: B },
     { t: 'check', k: 'loose', label: 'Keep single edges between faces', dirty: B, title: 'Short connections that are not part of a face.' },
     { t: 'check', k: 'bridges', label: 'Bridge separate clusters', dirty: B },
@@ -148,7 +198,7 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; item
   { id: 'export', title: 'Export', items: [
     { t: 'range', k: 'exportScale', label: 'PNG scale', min: 1, max: 6, step: 1, unit: '×' },
     { t: 'buttons', items: [['Export SVG…', () => A.exportSVG(), 'primary'], ['Export PNG…', () => A.exportPNG()], ['Copy SVG', () => A.copySVG()]] },
-    { t: 'note', html: 'SVG keeps background, faces, lines and circles as separate layers.' },
+    { t: 'note', html: 'SVG keeps each object as a group with background, faces, lines and circles as separate layers. Parts hidden behind a 3D shape go in their own “culled” group.' },
   ] },
 ];
 
@@ -253,10 +303,93 @@ function groupsCtl() {
   return h('div', { class: 'groups-wrap' }, list, h('div', { class: 'btns' }, add, moveBtn), h('p', { class: 'hint' }, 'The highlighted colour is the one you paint with. Hiding a colour removes its points from the mesh.'));
 }
 
+/* ---------- objects (layers) ---------- */
+const OBJ_ICON: Record<string, string> = {
+  '2d': '<svg viewBox="0 0 24 24"><path d="M4 6l6-2 6 3 4-1-1 7 1 6-6 1-5-2-5 1 1-7z"/><path d="M10 4l1 8-7-1M11 12l5-5M11 12l3 7M11 12l-5 7"/></svg>',
+  '3d': '<svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>',
+};
+function objectsCtl() {
+  const list = h('div', { class: 'objs', role: 'listbox', 'aria-label': 'Objects' });
+  const pick = (o: Obj) => { if (o.id === S.activeId) return; setActive(o.id); A.objectChanged(); };
+  let dragId = 0;
+  const render = () => {
+    syncObj();
+    list.innerHTML = '';
+    // top of the list is in front, like Figma's layers
+    for (const o of [...S.objects].reverse()) {
+      const name = h('input', { class: 'gname', value: o.name, 'aria-label': 'Object name', spellcheck: 'false' }) as HTMLInputElement;
+      name.onchange = () => { o.name = name.value.trim() || o.name; touch(); };
+      name.onclick = (e) => { e.stopPropagation(); pick(o); };
+      const eye = h('button', { class: 'icon-btn sm', type: 'button', title: o.visible ? 'Hide' : 'Show', 'aria-label': (o.visible ? 'Hide ' : 'Show ') + o.name, 'aria-pressed': String(!o.visible), html: o.visible ? '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.6A10 10 0 0112 5.5c6.5 0 10 6.5 10 6.5a17 17 0 01-3.2 3.9M6.6 6.6C3.7 8.4 2 12 2 12s3.5 6.5 10 6.5a9.6 9.6 0 004.4-1"/></svg>', onclick: (e: MouseEvent) => { e.stopPropagation(); o.visible = !o.visible; touch(); invalAll(PAINT); render(); } });
+      const more: HTMLButtonElement = h('button', { class: 'icon-btn sm', type: 'button', title: 'More', 'aria-label': `More for ${o.name}`, 'aria-haspopup': 'menu', html: '<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18" cy="12" r="1.4" fill="currentColor"/></svg>', onclick: (e: MouseEvent) => {
+        e.stopPropagation();
+        const i = S.objects.indexOf(o);
+        popupMenu(more, [
+          { label: 'Duplicate', run: () => duplicate(o) },
+          { label: 'Bring forward', disabled: i >= S.objects.length - 1, run: () => moveObj(o, i + 1) },
+          { label: 'Send backward', disabled: i <= 0, run: () => moveObj(o, i - 1) },
+          'sep',
+          { label: 'Delete', disabled: S.objects.length <= 1, run: () => removeObj(o) },
+        ]);
+      } }) as HTMLButtonElement;
+      const n = o.id === S.activeId ? S.points.length : o.points.length;
+      const row = h('div', { class: 'grow-row obj-row' + (o.id === S.activeId ? ' active' : ''), role: 'option', 'aria-selected': String(o.id === S.activeId), tabindex: 0, draggable: 'true', title: 'Drag to reorder',
+        onclick: () => pick(o), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(o); } } },
+        h('span', { class: 'kind', html: OBJ_ICON[o.kind], title: o.kind === '3d' ? '3D shape' : '2D mesh' }), name, h('span', { class: 'cnt' }, String(n)), eye, more);
+      row.ondragstart = (e) => { dragId = o.id; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', String(o.id)); };
+      row.ondragover = (e) => { if (!dragId) return; e.preventDefault(); row.classList.add('drop'); };
+      row.ondragleave = () => row.classList.remove('drop');
+      row.ondrop = (e) => { e.preventDefault(); row.classList.remove('drop'); const d = S.objects.find((x) => x.id === dragId); dragId = 0; if (d && d !== o) moveObj(d, S.objects.indexOf(o)); };
+      row.ondragend = () => { dragId = 0; };
+      list.append(row);
+    }
+  };
+  binds.push(render);
+  const add2 = h('button', { class: 'btn', type: 'button', html: `${icon('plus')}<span>2D mesh</span>`, onclick: () => { snapshot(); addObject(makeObject('2d')); touch(); A.objectChanged(); } });
+  const add3: HTMLButtonElement = h('button', { class: 'btn', type: 'button', 'aria-haspopup': 'menu', html: `${icon('plus')}<span>3D shape</span>`, onclick: () => popupMenu(add3, [
+    ...SHAPES3.map(([k, l]) => ({ label: l, run: () => { snapshot(); addObject(makeObject('3d', l, { shape: k })); touch(); A.objectChanged(); } })),
+    'sep', { label: 'Import OBJ…', run: () => { snapshot(); addObject(makeObject('3d', 'Model', { shape: 'custom' })); A.objectChanged(); A.importOBJ(); } },
+  ]) }) as HTMLButtonElement;
+  return h('div', { class: 'groups-wrap' }, list, h('div', { class: 'btns' }, add2, add3), h('p', { class: 'hint' }, 'Each object has its own points, colours and look. Top of the list is in front.'));
+}
+function moveObj(o: Obj, to: number) {
+  snapshot(); syncObj();
+  const i = S.objects.indexOf(o); S.objects.splice(i, 1); S.objects.splice(Math.max(0, Math.min(S.objects.length, to)), 0, o);
+  touch(); invalAll(PAINT); syncInspector();
+}
+function removeObj(o: Obj) {
+  if (S.objects.length <= 1) return;
+  snapshot(); syncObj();
+  const i = S.objects.indexOf(o); S.objects.splice(i, 1);
+  if (o.id === S.activeId) setActive(S.objects[Math.max(0, i - 1)].id);
+  touch(); invalAll(PAINT); A.objectChanged(); toast(`Deleted ${o.name}`);
+}
+function duplicate(o: Obj) {
+  snapshot(); syncObj();
+  const c = makeObject(o.kind, o.name + ' copy', clone(o.look));
+  c.groups = o.groups.map((g) => ({ ...g })); c.activeGroup = o.activeGroup; c.markShape = o.markShape; c.custom = o.custom; c.visible = o.visible;
+  c.points = o.points.map((p) => ({ ...p, id: S.nextId++ }));
+  setActive(o.id); addObject(c); touch(); A.objectChanged();
+}
+/** After the shape changes, move the points onto the new surface. */
+A.snapShape = () => { if (!S.points.length) return; snapshot(); snapToModel(objModel()); inval(BUILD); touch(); };
+A.importOBJ = async () => {
+  try {
+    const f = await pickFile([{ name: 'OBJ model', extensions: ['obj'] }], 'text');
+    if (!f) { if (P.shape === 'custom' && !S.obj.custom) { P.shape = 'sphere'; syncInspector(); inval(BUILD); } return; }
+    S.obj.custom = parseOBJ(f.text!, f.name); P.shape = 'custom';
+    if (S.obj.name.startsWith('Model') || S.obj.name.startsWith('Shape')) S.obj.name = S.obj.custom.name;
+    if (S.points.length) snapToModel(objModel());
+    syncInspector(); inval(BUILD); touch(); toast(`Imported ${S.obj.custom.name} (${S.obj.custom.f.length / 3} triangles)`);
+  } catch (err) { toast((err as Error).message, true); }
+};
+void withObject;
+
 export function buildInspector(root: HTMLElement) {
   root.innerHTML = ''; binds.length = 0;
   for (const sec of SCHEMA) {
-    if ((sec.mode || 'design') !== S.mode) continue;
+    if (sec.mode !== 'both' && (sec.mode || 'design') !== S.mode) continue;
+    if (sec.kind && sec.kind !== S.obj.kind) continue;
     const closed = openState[sec.id] !== undefined ? !openState[sec.id] : !!sec.closed;
     const body = h('div', { class: 'body' });
     const hb = h('button', { type: 'button', 'aria-expanded': String(!closed), html: `${sec.title}<svg viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg>` });
@@ -283,6 +416,7 @@ export function buildInspector(root: HTMLElement) {
         node = h('label', { class: 'check', title: it.title || '' }, c, it.label);
       } else if (it.t === 'gradient') node = gradientEditor((f) => binds.push(f));
       else if (it.t === 'groups') node = groupsCtl();
+      else if (it.t === 'objects') node = objectsCtl();
       else if (it.t === 'font') node = fontCtl();
       else if (it.t === 'markshape') node = markShapeCtl();
       else if (it.t === 'presets') node = h('div', { class: 'presets-row' }, ...PRESETS.map((p, i) => h('button', { class: 'btn', type: 'button', title: p.tip, onclick: () => applyPreset(i) }, p.name)));
@@ -305,4 +439,8 @@ export function buildInspector(root: HTMLElement) {
 }
 
 export function refreshVis() { for (const sec of SCHEMA) for (const it of sec.items) if (it.show && it._el) it._el.hidden = !it.show(); }
-export function syncInspector() { binds.forEach((f) => f()); refreshVis(); }
+export function syncInspector() {
+  binds.forEach((f) => f()); refreshVis();
+  const note = document.getElementById('objNote');
+  if (note && is3D()) note.innerHTML = P.shape === 'custom' && S.obj.custom ? `Model: <b>${S.obj.custom.name}</b>, ${S.obj.custom.f.length / 3} triangles.` : 'Changing the shape moves the painted points onto the new one.';
+}

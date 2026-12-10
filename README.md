@@ -26,9 +26,12 @@ Run the **Build Windows app (optional)** workflow from the Actions tab; the inst
 - Circles on every point: grow until touching (with a minimum gap), fit to spacing, fixed or sized by links; coloured by group, single colour or gradient, with blend modes
 - Markers on vertices: painted with the marker brush or scattered at random, as squares, circles, other shapes or a custom SVG, filled or outlined, with optional vertex numbers in a font you load (kept in your browser only, never uploaded)
 - Lines and filled faces, with corner rounding and gaps on faces
-- Looks: Wire, Network, Nodes, Packed, Cells, Ink
-- **Animate** mode: the designed mesh freezes and its joints drift on a smooth motion field that loops seamlessly. Pin points to hold them still (movement fades in around pins); set loop length, speed, movement, wave size, joint wobble, breathing and circle pulse. Export one loop as WebM video or as PNG frames in a zip (transparent background kept)
-- Export SVG (layered) and PNG; save and open `.cellmesh` projects
+- Looks: Wire, Network, Nodes, Packed, Cells, Ink (they change the style and keep your colours)
+- **Objects**: a document holds 2D meshes and 3D shapes stacked like layers. Each object has its own points, colours, look and motion; hide, rename, reorder (drag), duplicate or delete them
+- **3D shapes**: sphere, cube, torus, icosahedron, cylinder or an imported OBJ. Paint, erase, push and mark points on the surface and the mesh wraps around it (tri/quad/pentagon faces, measured on the surface). Orbit tool (O) to turn it, Shift+drag to move, Alt+scroll to resize; tilt, turn, roll, perspective and size in the panel. **Fill surface** covers the whole model. A flat-shaded model shows while editing as a guide and never exports. Lines, circles and faces hidden behind the model follow **Culled opacity** (0 hides them)
+- **Animate** mode freezes each object's design and loops seamlessly. Motions: **Signal** (pulses travel along the lines and light them up), **Build** (lines draw in from start points, hold, retract), **Edge flow** (highlights slide along edge loops), **Step** (joints jump on a beat with snappy easing) and **Drift** (the original organic motion). Pins are start points for Signal and Build and hold points still for Step and Drift. Export one loop as WebM video or as PNG frames in a zip (transparent background kept)
+- Custom colour picker with Hex/RGB/HSB, document and recent colours, and an eyedropper (click the artwork in Firefox)
+- Export SVG (each object a group, with faces, lines, circles and markers as layers, and a separate `-culled` group for parts hidden behind 3D shapes) and PNG; save and open `.cellmesh` projects (older single-mesh projects open as one 2D object)
 - Runs in the browser; optional Windows desktop build
 
 The earlier full-canvas version (Voronoi cells, shape masks, tears, pixel mode) is in the git history at commit `3c91951`.
@@ -48,13 +51,15 @@ Code layout:
 
 | Path | What lives there |
 | --- | --- |
-| `src/core/graph.ts` | Local mesh from points: reach filter, sliver cut, quad/pentagon merging, bridges, relax |
-| `src/brush.ts` | Even-spacing point painting (scatter and line), eraser |
-| `src/engine.ts` | Build → look pipeline: circle sizes and colours, faces, lines |
+| `src/state.ts` | Document state, objects (loaded one at a time into the live fields), undo |
+| `src/core/graph.ts` | Local mesh from points: reach filter, sliver cut, quad/pentagon merging, bridges, relax; surface triangulation for 3D |
+| `src/core/space.ts` | 3D shapes, OBJ import, view transform, ray picking, depth buffer for culling |
+| `src/brush.ts` | Even-spacing point painting (scatter and line), eraser, push, markers; the same on 3D surfaces |
+| `src/engine.ts` | Build → view (3D) → look pipeline: circle sizes and colours, faces, lines, culled parts |
 | `src/geom.ts` | Face insets and rounded corners |
-| `src/anim.ts` | Animate mode: freezing the rest pose, pins, looping motion field |
+| `src/anim.ts` | Animate mode: rest pose, pins, Signal / Build / Edge flow / Step / Drift |
 | `src/animexport.ts` | WebM recording and PNG-frame zip export |
-| `src/render.ts` | Canvas drawing for the viewport and PNG export |
+| `src/render.ts` | Canvas drawing for the viewport (with the shaded 3D model) and PNG export |
 | `src/exporter.ts` | SVG export |
 | `src/ui/` | Start screen, top bar, tools, properties panel, colour groups, gradient editor |
 | `src-tauri/` | Desktop shell: native dialogs and file IO |

@@ -1,19 +1,36 @@
-// .cellmesh project files: settings, colour groups and painted points, as JSON.
-import { S, DEFAULTS, BUILD, inval, newGroups } from './state';
+// .cellmesh project files: document settings and the objects (each with its settings, colour groups and points), as JSON.
+// Version 2 files (one mesh per document) open as a document with a single 2D object.
+import { S, DEFAULTS, BUILD, DOC_KEYS, OBJ_KEYS, inval, newGroups, makeObject, syncObj, setActive, clone, Obj } from './state';
 import { parseSvg } from './markers';
 
 export const PROJECT_FILTER = [{ name: 'Cellmesh project', extensions: ['cellmesh'] }];
-const VERSION = 2;
+const VERSION = 3;
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const r5 = (v: number) => Math.round(v * 1e5) / 1e5;
 
 export function serialize() {
+  syncObj();
+  const doc: Record<string, any> = {}; for (const k of DOC_KEYS) doc[k] = (S.P as any)[k];
   return JSON.stringify({
-    app: 'cellmesh', version: VERSION, name: S.name,
-    settings: S.P,
-    groups: S.groups, activeGroup: S.activeGroup,
-    // [x, y, group, size seed, marked, pinned]
-    points: S.points.map((p) => [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0]),
-    markShape: S.markShape ? { name: S.markShape.name, text: S.markShape.txt } : null,
+    app: 'cellmesh', version: VERSION, name: S.name, settings: doc, active: S.objects.findIndex((o) => o.id === S.activeId),
+    objects: S.objects.map((o) => ({
+      name: o.name, kind: o.kind, visible: o.visible, settings: o.look,
+      groups: o.groups, activeGroup: o.activeGroup,
+      // 2D: [x, y, group, size seed, marked, pinned]; 3D adds [z, nx, ny, nz] on the model
+      points: o.points.map((p) => o.kind === '3d'
+        ? [r5(p.x), r5(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0, r5(p.z || 0), r5(p.nx || 0), r5(p.ny || 0), r5(p.nz || 0)]
+        : [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0]),
+      markShape: o.markShape ? { name: o.markShape.name, text: o.markShape.txt } : null,
+      custom: o.custom,
+    })),
+  });
+}
+
+function readPoints(list: any[], groups: any[]) {
+  return (list || []).map(([x, y, g, r, m, pin, z, nx, ny, nz]: number[]) => {
+    const p: any = { x, y, g: g ?? groups[0].id, r: r ?? Math.random(), m: m ? 1 : 0, pin: pin ? 1 : 0, id: S.nextId++ };
+    if (z !== undefined) Object.assign(p, { z, nx, ny, nz });
+    return p;
   });
 }
 
@@ -23,14 +40,26 @@ export async function deserialize(text: string, path: string | null, fileName: s
   try { data = JSON.parse(text); } catch { throw new Error('This file is not a Cellmesh project.'); }
   if (!data || data.app !== 'cellmesh') throw new Error('This file is not a Cellmesh project.');
   if ((data.version || 1) < 2) throw new Error('This project was made with the earlier full-canvas version of Cellmesh and can’t be opened by the painting version.');
-  const P = S.P;
-  Object.assign(P, JSON.parse(JSON.stringify(DEFAULTS)));
-  for (const k of Object.keys(DEFAULTS)) if (data.settings && k in data.settings) (P as any)[k] = data.settings[k];
-  S.groups = Array.isArray(data.groups) && data.groups.length ? data.groups : newGroups();
-  S.activeGroup = S.groups.some((g: any) => g.id === data.activeGroup) ? data.activeGroup : S.groups[0].id;
-  S.nextId = 1;
-  S.points = (data.points || []).map(([x, y, g, r, m, pin]: number[]) => ({ x, y, g: g ?? S.groups[0].id, r: r ?? Math.random(), m: m ? 1 : 0, pin: pin ? 1 : 0, id: S.nextId++ }));
-  S.markShape = data.markShape ? parseSvg(data.markShape.text, data.markShape.name) : null;
+  const P: any = S.P, defs: any = clone(DEFAULTS);
+  Object.assign(P, defs);
+  for (const k of DOC_KEYS) if (data.settings && k in data.settings) P[k] = data.settings[k];
+  S.nextId = 1; S.nextObjId = 1; S.objects = []; S.obj = null as any;
+  const objs: any[] = data.version >= 3 ? data.objects || [] : [{ name: 'Mesh 1', kind: '2d', visible: true, settings: data.settings, groups: data.groups, activeGroup: data.activeGroup, points: data.points, markShape: data.markShape }];
+  for (const d of objs) {
+    const look: Record<string, any> = {};
+    for (const k of OBJ_KEYS) if (d.settings && k in d.settings) look[k] = d.settings[k];
+    const o: Obj = makeObject(d.kind === '3d' ? '3d' : '2d', d.name, look);
+    o.visible = d.visible !== false;
+    o.groups = Array.isArray(d.groups) && d.groups.length ? d.groups : newGroups();
+    o.activeGroup = o.groups.some((g: any) => g.id === d.activeGroup) ? d.activeGroup : o.groups[0].id;
+    o.points = readPoints(d.points, o.groups);
+    o.markShape = d.markShape ? parseSvg(d.markShape.text, d.markShape.name) : null;
+    o.custom = d.custom || null;
+    S.objects.push(o);
+  }
+  if (!S.objects.length) S.objects.push(makeObject('2d'));
+  const act = S.objects[Math.max(0, Math.min(S.objects.length - 1, data.active ?? 0))];
+  setActive(act.id);
   S.sel.clear(); S.undo.length = 0; S.redo.length = 0;
   S.name = data.name || fileName.replace(/\.cellmesh$/i, '');
   S.filePath = path; S.modified = false;

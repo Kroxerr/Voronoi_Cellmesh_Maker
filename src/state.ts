@@ -1,10 +1,17 @@
 // Document and editor state shared by every module.
 // `S.P` is never replaced (only mutated) so modules may keep a reference to it.
+//
+// A document holds Cellmesh objects (2D or 3D), drawn bottom to top like layers. Each object has its own
+// points, colour groups and look settings. The object being worked on is "loaded" into the live fields
+// (S.P's per-object keys, S.points, S.groups, S.G, S.L…), so the mesh/look/render code only ever sees one
+// object. withObject() loads another object temporarily to compute or draw it.
 
 export const PAINT = 1, LOOK = 2, BUILD = 3;
 
 /** A painted point: position, colour group, and a random seed `r` used for size variation. */
-export interface Pt { x: number; y: number; id: number; g: number; r: number; m?: number; pin?: number }
+export interface Pt { x: number; y: number; id: number; g: number; r: number; m?: number; pin?: number;
+  /** 3D objects: position on the model (model space, unit size) and the surface normal there */
+  z?: number; nx?: number; ny?: number; nz?: number }
 export interface Group { id: number; name: string; color: string; visible: boolean }
 
 export const GROUP_COLORS = ['#1f45e6', '#e83c9e', '#0f7a33', '#ef4a5c', '#8a6414', '#ff5a1f', '#00a3c4', '#7b3fe4', '#1e1e1e', '#ffffff'];
@@ -28,8 +35,17 @@ export const DEFAULTS = {
   mkOn: false, mkPlace: 'painted', mkDensity: 0.08, mkShape: 'square', mkSize: 34, mkRot: 10,
   mkFill: true, mkFillColor: '#a9d8ff', mkStroke: 0, mkStrokeColor: '#1e1e1e',
   mkNum: true, mkNumColor: '#1e1e1e', mkNumSize: 0.5, mkWeight: 400, mkRotateNum: true,
-  // animation (idle loop)
-  aLoop: 6, aCycles: 1, aAmp: 14, aScale: 420, aBreath: 0.03, aJitter: 0.3, aStiff: 0, aReach: 400, aPulse: 0.08, aSeed: 1, aFps: 30,
+  // 3D objects: shape, placement on the canvas, viewport model and culling
+  shape: 'sphere', oX: 960, oY: 540, oSize: 700, oRx: 22, oRy: 28, oRz: 0, oPersp: 0.35,
+  m3Show: true, m3Alpha: 1, cullAlpha: 0.12,
+  // animation (seamless loop)
+  aMode: 'signal', aLoop: 6, aCycles: 1, aSeed: 1, aFps: 30,
+  aHi: '#ff4d2e', aDim: 0.55, aGlow: 0.8, aBump: 0.6,                  // highlight look (signal, flow)
+  aSources: 2, aWidth: 0.22, aSpread: 1,                               // signal
+  aHold: 0.3, aEdgeDur: 0.15,                                          // build
+  aDensity: 0.4, aTail: 6,                                             // edge flow
+  aBeats: 4, aShare: 0.5, aSnap: 0.35, aOvershoot: true,               // step
+  aAmp: 14, aScale: 420, aBreath: 0.03, aJitter: 0.3, aStiff: 0, aReach: 400, aPulse: 0.08, // drift (+ step distance, stiffness, pin falloff)
   // gradient used by the gradient colour modes
   grad: [{ p: 0, c: '#1f45e6' }, { p: 0.5, c: '#e83c9e' }, { p: 1, c: '#ff5a1f' }],
   steps: 0, gradSrc: 'x',
@@ -38,11 +54,30 @@ export const DEFAULTS = {
 };
 export type Settings = typeof DEFAULTS;
 
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 export const newGroups = (): Group[] => [{ id: 1, name: 'Blue', color: GROUP_COLORS[0], visible: true }];
+
+/** Settings shared by the whole document; every other key in DEFAULTS belongs to each object. */
+export const DOC_KEYS = ['W', 'H', 'bg', 'transparent', 'bMode', 'bSize', 'bSpacing', 'bVar', 'bPressure', 'eraseSize', 'eraseStrength', 'pushSize', 'pushStrength', 'markSize', 'aLoop', 'aFps', 'exportScale', 'showHandles'];
+export const OBJ_KEYS = Object.keys(DEFAULTS).filter((k) => !DOC_KEYS.includes(k));
+
+export type Kind = '2d' | '3d';
+export interface Obj {
+  id: number; name: string; kind: Kind; visible: boolean;
+  look: Record<string, any>;           // this object's per-object settings (live in S.P while loaded)
+  points: Pt[]; groups: Group[]; activeGroup: number; markShape: any;
+  custom: { name: string; v: number[]; f: number[] } | null; // imported OBJ model (3D)
+  // caches, rebuilt as needed
+  G: any; L: any; dirty: number; stats: any; AD: any; model: any;
+}
+const newStats = () => ({ points: 0, faces: 0, counts: [0, 0, 0], edges: 0, islands: 0, ms: 0 });
 
 export const S = {
   P: clone(DEFAULTS) as Settings,
+  objects: [] as Obj[],
+  obj: null as unknown as Obj,         // the object loaded into the live fields
+  activeId: 0,                          // the object the user is working on
+  nextObjId: 1,
   points: [] as Pt[],
   groups: newGroups(),
   activeGroup: 1,
@@ -53,8 +88,9 @@ export const S = {
   dirty: BUILD,
   G: null as any, // graph + index mapping
   L: null as any, // look: colours and paths
+  AD: {} as any,  // animation data of the loaded object
   markShape: null as any, // custom SVG marker shape
-  stats: { points: 0, faces: 0, counts: [0, 0, 0], edges: 0, islands: 0, ms: 0 },
+  stats: newStats(),
   // document
   name: 'Untitled',
   filePath: null as string | null,
@@ -63,6 +99,7 @@ export const S = {
   cam: { s: 1, x: 0, y: 0 },
   view: { w: 0, h: 0, dpr: 1 },
   tool: 'brush',
+  viewportDraw: false, // true while drawing the editor viewport (the 3D model only shows there)
   mode: 'design' as 'design' | 'animate',
   hover: null as number[] | null,
   drag: null as any,
@@ -81,13 +118,75 @@ export function inval(level: number, edit = true) {
 /** Mark the document as changed (for the unsaved indicator). */
 export function touch() { if (!S.modified) { S.modified = true; emit(); } }
 
-const snap = () => ({ points: S.points.map((p) => ({ ...p })), groups: S.groups.map((g) => ({ ...g })), active: S.activeGroup });
+/* ---------- objects ---------- */
+/** Copy the live fields back into object o (o must be the loaded object). */
+function store(o: Obj) {
+  const P: any = S.P;
+  for (const k of OBJ_KEYS) o.look[k] = P[k];
+  o.points = S.points; o.groups = S.groups; o.activeGroup = S.activeGroup; o.markShape = S.markShape;
+  o.G = S.G; o.L = S.L; o.dirty = S.dirty; o.stats = S.stats; o.AD = S.AD;
+}
+/** Make o the loaded object. */
+function load(o: Obj) {
+  const P: any = S.P;
+  for (const k of OBJ_KEYS) if (k in o.look) P[k] = o.look[k];
+  S.points = o.points; S.groups = o.groups; S.activeGroup = o.activeGroup; S.markShape = o.markShape;
+  S.G = o.G; S.L = o.L; S.dirty = o.dirty; S.stats = o.stats; S.AD = o.AD;
+  S.obj = o;
+}
+/** Run fn with o loaded, then put the previously loaded object back. */
+export function withObject<T>(o: Obj, fn: () => T): T {
+  if (o === S.obj) return fn();
+  const prev = S.obj;
+  store(prev); load(o);
+  try { return fn(); } finally { store(o); load(prev); }
+}
+/** Save the loaded object's live state into its record (before serialising, snapshotting…). */
+export const syncObj = () => { if (S.obj) store(S.obj); };
+export const activeObj = () => S.objects.find((o) => o.id === S.activeId) || S.objects[0];
+export const is3D = () => S.obj?.kind === '3d';
+
+/** Switch which object the user is working on. */
+export function setActive(id: number) {
+  const o = S.objects.find((x) => x.id === id); if (!o) return;
+  if (S.obj && S.objects.includes(S.obj)) store(S.obj);
+  S.activeId = id; load(o); S.sel.clear();
+  if (!o.G) S.dirty = Math.max(S.dirty, BUILD);
+  emit();
+}
+const OBJ_NAMES: Record<Kind, string> = { '2d': 'Mesh', '3d': 'Shape' };
+/** A new object with default look settings. Not added to the document. */
+export function makeObject(kind: Kind, name?: string, look: Record<string, any> = {}): Obj {
+  const d: any = clone(DEFAULTS), P = S.P, lk: Record<string, any> = {};
+  for (const k of OBJ_KEYS) lk[k] = d[k];
+  // 3D shapes start as a wireframe with small joints, which reads best wrapped round a form
+  if (kind === '3d') Object.assign(lk, { oX: P.W / 2, oY: P.H / 2, oSize: Math.round(Math.min(P.W, P.H) * 0.62), cSizeMode: 'fixed', cSize: 3.5, cColorMode: 'solid', cOrder: 'above', lWidth: 1.2 });
+  Object.assign(lk, look);
+  const id = S.nextObjId++;
+  const n = S.objects.filter((o) => o.kind === kind).length + 1;
+  return { id, name: name || `${OBJ_NAMES[kind]} ${n}`, kind, visible: true, look: lk, points: [], groups: newGroups(), activeGroup: 1, markShape: null, custom: null, G: null, L: null, dirty: BUILD, stats: newStats(), AD: {}, model: null };
+}
+/** Add an object above the active one and make it active. */
+export function addObject(o: Obj) {
+  syncObj();
+  const i = S.objects.findIndex((x) => x.id === S.activeId);
+  S.objects.splice(i < 0 ? S.objects.length : i + 1, 0, o);
+  setActive(o.id);
+}
+
+/* ---------- undo: points, colour groups and the object list ---------- */
+const snap = () => {
+  syncObj();
+  return { active: S.activeId, list: S.objects.map((o) => ({ o, points: o.points.map((p) => ({ ...p })), groups: o.groups.map((g) => ({ ...g })), ag: o.activeGroup })) };
+};
 export function snapshot() { S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo.length = 0; }
 export function restore(from: any[], to: any[]) {
   if (!from.length) return;
   to.push(snap());
   const s = from.pop();
-  S.points = s.points; S.groups = s.groups; S.activeGroup = s.active;
+  S.objects = s.list.map((e: any) => { e.o.points = e.points; e.o.groups = e.groups; e.o.activeGroup = e.ag; e.o.dirty = BUILD; return e.o; });
+  const o = S.objects.find((x) => x.id === s.active) || S.objects[0];
+  S.activeId = o.id; load(o);
   for (const id of [...S.sel]) if (!S.points.some((p) => p.id === id)) S.sel.delete(id);
   inval(BUILD); emit();
 }
@@ -105,11 +204,15 @@ export function addGroup() {
   return id;
 }
 
-/** Reset everything for a new canvas. */
+/** Reset everything for a new canvas, with one empty 2D object. */
 export function resetDocument(over: Partial<Settings> & { name?: string }) {
   const { name, ...rest } = over as any;
   Object.assign(S.P, clone(DEFAULTS), rest);
-  S.points = []; S.groups = newGroups(); S.activeGroup = 1; S.markShape = null; S.sel.clear(); S.undo.length = 0; S.redo.length = 0; S.nextId = 1;
+  S.sel.clear(); S.undo.length = 0; S.redo.length = 0; S.nextId = 1; S.nextObjId = 1;
+  S.objects = []; S.obj = null as any;
+  const o = makeObject('2d'); S.objects.push(o); S.activeId = o.id; load(o);
   S.name = name || 'Untitled'; S.filePath = null; S.modified = false;
   S.dirty = BUILD;
 }
+// start with a valid document so modules can rely on S.obj
+resetDocument({});

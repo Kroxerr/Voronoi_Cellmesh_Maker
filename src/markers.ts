@@ -96,12 +96,14 @@ export async function restoreFont() {
 }
 
 /* ---------- drawing ---------- */
-export function drawMarkers(g: CanvasRenderingContext2D) {
+/** Draw markers; `hidden` picks the ones a 3D model hides (drawn separately, faded) instead of the visible ones. */
+export function drawMarkers(g: CanvasRenderingContext2D, hidden = false) {
   const L = S.L; if (!P.mkOn || !L.markers?.length) return;
   const unit = unitPath2D(), sp = shapePath(), s = P.mkSize, fs = Math.max(1, s * P.mkNumSize);
   g.save();
   g.lineJoin = 'round';
   for (const m of L.markers) {
+    if (!!m.h !== hidden) continue;
     const a = (m.rot * Math.PI) / 180;
     g.save();
     g.translate(m.x, m.y); g.rotate(a);
@@ -115,15 +117,16 @@ export function drawMarkers(g: CanvasRenderingContext2D) {
   g.restore();
 }
 
-export function markersSVG(f: (v: number) => number) {
-  const L = S.L; if (!P.mkOn || !L.markers?.length) return '';
+export function markersSVG(f: (v: number) => number, hidden = false, id = 'markers') {
+  const L = S.L; if (!P.mkOn || !L.markers?.some((m: any) => !!m.h === hidden)) return '';
   const sp = shapePath(), s = P.mkSize, fs = Math.max(1, s * P.mkNumSize);
   const inner = sp.m ? `<path d="${sp.d}" transform="matrix(${sp.m.map((v) => +v.toFixed(6)).join(' ')})"${sp.rule === 'evenodd' ? ' fill-rule="evenodd"' : ''}/>` : `<path d="${sp.d}"/>`;
-  const out = [`<g id="markers">`, `<defs><g id="marker-shape">${inner}</g></defs>`];
+  const out = [`<g id="${id}">`, `<defs><g id="${id}-shape">${inner}</g></defs>`];
   const fill = P.mkFill ? P.mkFillColor : 'none', stroke = P.mkStroke > 0 ? ` stroke="${P.mkStrokeColor}" stroke-width="${+(P.mkStroke / s).toFixed(4)}" stroke-linejoin="round"` : '';
   for (const m of L.markers) {
+    if (!!m.h !== hidden) continue;
     out.push(`<g transform="translate(${f(m.x)} ${f(m.y)}) rotate(${f(m.rot)})">`);
-    out.push(`<use href="#marker-shape" transform="scale(${f(s)})" fill="${fill}"${stroke}/>`);
+    out.push(`<use href="#${id}-shape" transform="scale(${f(s)})" fill="${fill}"${stroke}/>`);
     if (P.mkNum) out.push(`<text${P.mkRotateNum ? '' : ` transform="rotate(${f(-m.rot)})"`} y="${f(fs * 0.04)}" font-family="${fontFamilySvg()}" font-weight="${P.mkWeight}" font-size="${f(fs)}" fill="${P.mkNumColor}" text-anchor="middle" dominant-baseline="central">${m.num}</text>`);
     out.push('</g>');
   }
