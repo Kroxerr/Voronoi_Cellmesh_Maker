@@ -8,7 +8,8 @@
 //           piling up), stretched lines break, and everything springs back before the loop ends
 //   drift   the original organic motion field
 // Per-object data lives in S.AD (swapped with the object); AN holds the shared clock.
-import { S, LOOK, inval } from './state';
+import { S, LOOK, inval, is3D } from './state';
+import { getModel, makeView, project, pick, raycast, View } from './core/space';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -182,20 +183,25 @@ function edgeLoops(): { edges: number[]; closed: boolean; off: number }[] {
 /* ---------- push: balls on a path ---------- */
 /** The path the balls follow: the drawn one, or a straight line through the mesh at P.aAngle. Both ends are
  *  extended so the balls start and finish clear of the mesh (that keeps the loop seamless). */
-export function pushPath(): { pts: number[][]; cum: number[]; len: number } {
-  const AD = S.AD, key = JSON.stringify(P.aPath) + ':' + P.aAngle + ':' + P.aBallR;
-  if (AD.cache?.ppKey === key) return AD.cache.pp;
+/** The route on the canvas: the drawn path, or a straight line through the middle of the mesh at P.aAngle. */
+function screenPath(): number[][] {
   let pts: number[][];
-  const X = AD.restX || S.G?.graph.X, Y = AD.restY || S.G?.graph.Y;
+  const AD = S.AD, X = AD.restX || S.G?.graph.X, Y = AD.restY || S.G?.graph.Y;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < (X?.length || 0); i++) { x0 = Math.min(x0, X[i]); x1 = Math.max(x1, X[i]); y0 = Math.min(y0, Y[i]); y1 = Math.max(y1, Y[i]); }
   if (!isFinite(x0)) { x0 = 0; y0 = 0; x1 = P.W; y1 = P.H; }
-  const R = P.aBallR;
   if (P.aPath && P.aPath.length >= 2) pts = P.aPath.map((p: number[]) => p.slice());
   else {
     const a = (P.aAngle * Math.PI) / 180, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, h = Math.hypot(x1 - x0, y1 - y0) / 2;
     pts = [[cx - Math.cos(a) * h, cy - Math.sin(a) * h], [cx + Math.cos(a) * h, cy + Math.sin(a) * h]];
   }
+  return pts;
+}
+export function pushPath(): { pts: number[][]; cum: number[]; len: number } {
+  const AD = S.AD, key = JSON.stringify(P.aPath) + ':' + P.aAngle + ':' + P.aBallR;
+  if (AD.cache?.ppKey === key) return AD.cache.pp;
+  const R = P.aBallR;
+  let pts = screenPath();
   // extend both ends along their direction so the balls enter and leave from outside the mesh
   const ext = (a: number[], b: number[]) => { const dx = a[0] - b[0], dy = a[1] - b[1], l = Math.hypot(dx, dy) || 1; return [a[0] + (dx / l) * R * 2.2, a[1] + (dy / l) * R * 2.2]; };
   pts = [ext(pts[0], pts[1]), ...pts, ext(pts[pts.length - 1], pts[pts.length - 2])];
@@ -282,6 +288,18 @@ function pushFrames() {
   AD.cache.pfKey = key; AD.cache.pf = pf;
   return pf;
 }
+/** Lines that cross the stretch of path the balls have opened come apart, and so do lines stretched too far.
+ *  They reconnect once their ends are back to (almost) their designed length. Uses the current canvas positions. */
+function cutLines(pp: { pts: number[][]; cum: number[] }, front: number) {
+  const AD = S.AD, g = S.G.graph, X = g.X, Y = g.Y, E = g.edges, m = E.length >> 1, brk = Math.max(1.02, P.aBreak);
+  const draw = new Float32Array(m * 2), broken = new Set<number>();
+  for (let e = 0; e < m; e++) {
+    const a = E[2 * e], b = E[2 * e + 1], len = Math.hypot(X[b] - X[a], Y[b] - Y[a]), rest = AD.restLen[e];
+    const cut = len > rest * brk || (len > rest * 1.03 && crossesPath(pp, X[a], Y[a], X[b], Y[b], front));
+    if (cut) broken.add(a < b ? a * 1048576 + b : b * 1048576 + a); else draw[2 * e + 1] = 1;
+  }
+  AD.draw = draw; AD.broken = broken;
+}
 /** Share of the loop when the pass ends (the balls are clear of the path); then the mesh holds, then returns. */
 const passEnd = () => Math.max(0.05, Math.min(1 - Math.max(0.05, P.aBack) - 0.02, P.aTravel));
 /** Nearest point on the path: arc length, distance and which side (+1 left of travel, -1 right). */
@@ -306,6 +324,131 @@ function crossesPath(pp: { pts: number[][]; cum: number[] }, ax: number, ay: num
     if (t >= 0 && t <= 1 && u >= 0 && u <= 1 && pp.cum[i - 1] + Math.hypot(fx, fy) * u <= upTo) return true;
   }
   return false;
+}
+
+/* ---------- push on 3D shapes: the ball travels across the model's surface ---------- */
+interface Path3 { pts: number[][]; nrm: number[][]; cum: number[]; len: number; V: View; Rm: number }
+const sub = (a: number[], b: number[]) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a: number[]) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const model3 = () => getModel(P.shape, S.obj.custom);
+/** The canvas route dropped onto the model (where it lies over the model), ends extended clear of the surface. */
+function pushPath3(): Path3 | null {
+  const AD = S.AD, V = makeView(P), key = JSON.stringify(P.aPath) + ':' + P.aAngle + ':' + P.aBallR + ':' + [P.oX, P.oY, P.oSize, P.oRx, P.oRy, P.oRz, P.oPersp, P.shape].join(',');
+  if (AD.cache?.p3Key === key) return AD.cache.p3;
+  const m = model3(), base = screenPath(), step = Math.max(3, P.aBallR / 6), pts: number[][] = [], nrm: number[][] = [];
+  for (let i = 1; i < base.length; i++) {
+    const a = base[i - 1], b = base[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.max(1, Math.ceil(L / step));
+    for (let j = i === 1 ? 0 : 1; j <= k; j++) { const h = pick(m, V, a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k); if (h) { pts.push(h.p); nrm.push(h.n); } }
+  }
+  let out: Path3 | null = null;
+  if (pts.length >= 2) {
+    const Rm = P.aBallR / V.s;
+    const ext = (a: number[], b: number[]) => { const d = norm(sub(a, b)); return [a[0] + d[0] * Rm * 2.2, a[1] + d[1] * Rm * 2.2, a[2] + d[2] * Rm * 2.2]; };
+    const P3 = [ext(pts[0], pts[1]), ...pts, ext(pts[pts.length - 1], pts[pts.length - 2])], N3 = [nrm[0], ...nrm, nrm[nrm.length - 1]];
+    const cum = [0]; for (let i = 1; i < P3.length; i++) cum.push(cum[i - 1] + Math.hypot(...sub(P3[i], P3[i - 1])));
+    out = { pts: P3, nrm: N3, cum, len: cum[cum.length - 1], V, Rm };
+  }
+  if (AD.cache) { AD.cache.p3Key = key; AD.cache.p3 = out; }
+  return out;
+}
+/** Ball centres on the surface at time t: [position, direction of travel, surface normal]. */
+function ballsAt3(pp: Path3, t: number) {
+  const loop = Math.max(0.5, P.aLoop), T = passEnd() * loop, B = Math.max(1, Math.round(P.aBalls)), gap = pp.Rm * 2.6, total = pp.len + (B - 1) * gap, out: number[][][] = [];
+  if (t > T) return out;
+  for (let k = 0; k < B; k++) {
+    const s0 = (t / T) * total - k * gap; if (s0 < 0 || s0 > pp.len) continue;
+    let i = 1; while (i < pp.cum.length - 1 && pp.cum[i] < s0) i++;
+    const u = (s0 - pp.cum[i - 1]) / Math.max(1e-9, pp.cum[i] - pp.cum[i - 1]), a = pp.pts[i - 1], b = pp.pts[i];
+    out.push([[a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u], norm(sub(b, a)), norm(pp.nrm[u < 0.5 ? i - 1 : i])]);
+  }
+  return out;
+}
+/** Rigid push on the surface: joints slide sideways along the surface, away from the ball's path, and stay. */
+function pushFrames3(pp: Path3) {
+  const AD = S.AD, g = S.G.graph, n = g.X3.length, pts = S.G.pts;
+  const key = [P.aLoop, P.aBallR, P.aBalls, P.aTravel, P.aBack, P.aCollide, P.aGap, AD.cache.p3Key, pts.filter((p: any) => p.pin).map((p: any) => p.id).join(',')].join('|');
+  if (AD.cache.pfKey === key) return AD.cache.pf;
+  const m = model3(), fps = 60, loop = Math.max(0.5, P.aLoop), T = passEnd() * loop, F = Math.max(2, Math.ceil(T * fps)), dt = T / F, s = pp.V.s;
+  const RX = g.X3, RY = g.Y3, RZ = g.Z3, x = Float64Array.from(RX), y = Float64Array.from(RY), z = Float64Array.from(RZ), N = Float64Array.from(g.N3);
+  const frames = new Float32Array((F + 1) * n * 3), fixed = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (pts[i].pin) fixed[i] = 1;
+  const sorted = Array.from(AD.restLen as Float64Array).sort((a, b) => a - b), med = sorted[sorted.length >> 1] || 20;
+  const rr = new Float64Array(n); let maxR = 0;
+  for (let i = 0; i < n; i++) { rr[i] = Math.max(AD.radii[i] || 0, med * 0.22) / s; maxR = Math.max(maxR, rr[i]); }
+  const R = pp.Rm, gap = P.aGap / s;
+  // each joint's side of the path, from where it sits at rest
+  const sideOf = new Int8Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = [RX[i], RY[i], RZ[i]]; let best = Infinity, sd = 1;
+    for (let k = 1; k < pp.pts.length; k++) {
+      const a = pp.pts[k - 1], b = pp.pts[k], ab = sub(b, a), q = clamp01(dot(sub(p, a), ab) / (dot(ab, ab) || 1));
+      const c = [a[0] + ab[0] * q, a[1] + ab[1] * q, a[2] + ab[2] * q], d = sub(p, c), dd = dot(d, d);
+      if (dd < best) { best = dd; const sv = dot(d, cross(norm(ab), pp.nrm[k])); sd = sv > 0 ? 1 : sv < 0 ? -1 : hash(i, 3, 5) < 0.5 ? -1 : 1; }
+    }
+    sideOf[i] = sd;
+  }
+  const moved = new Uint8Array(n), cell = Math.max(1e-4, maxR * 2 + gap), grid = new Map<number, number[]>();
+  const gk = (a: number, b: number, c: number) => (Math.floor(a / cell) + 4096) * 67108864 + (Math.floor(b / cell) + 4096) * 8192 + (Math.floor(c / cell) + 4096);
+  const save = (f: number) => { const o = f * n * 3; for (let i = 0; i < n; i++) { frames[o + 3 * i] = x[i]; frames[o + 3 * i + 1] = y[i]; frames[o + 3 * i + 2] = z[i]; } };
+  save(0);
+  for (let f = 1; f <= F; f++) {
+    moved.fill(0);
+    for (const [b, tv, nb] of ballsAt3(pp, f * dt)) {
+      const sdir = norm(cross(tv, nb));
+      for (let i = 0; i < n; i++) {
+        if (fixed[i]) continue;
+        const d = [x[i] - b[0], y[i] - b[1], z[i] - b[2]], lim = R + rr[i] * 0.6;
+        if (dot(d, d) >= lim * lim) continue;
+        const a = dot(d, tv), l = dot(d, sdir), need = Math.sqrt(Math.max(0, lim * lim - a * a)), sg = sideOf[i];
+        const mv = sg > 0 ? Math.max(0, sg * need - l) : Math.min(0, sg * need - l);
+        if (!mv) continue;
+        x[i] += sdir[0] * mv; y[i] += sdir[1] * mv; z[i] += sdir[2] * mv; moved[i] = 1;
+      }
+    }
+    if (P.aCollide) for (let it = 0; it < 3; it++) {
+      grid.clear();
+      for (let i = 0; i < n; i++) { const kk = gk(x[i], y[i], z[i]); (grid.get(kk) || grid.set(kk, []).get(kk)!).push(i); }
+      for (let i = 0; i < n; i++) {
+        const cx = Math.floor(x[i] / cell), cy = Math.floor(y[i] / cell), cz = Math.floor(z[i] / cell);
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
+          const l = grid.get((cx + ox + 4096) * 67108864 + (cy + oy + 4096) * 8192 + (cz + oz + 4096)); if (!l) continue;
+          for (const j of l) {
+            if (j <= i) continue;
+            const dx = x[j] - x[i], dy = y[j] - y[i], dz = z[j] - z[i], d = Math.hypot(dx, dy, dz);
+            const want = Math.min(rr[i] + rr[j] + gap, Math.hypot(RX[j] - RX[i], RY[j] - RY[i], RZ[j] - RZ[i]));
+            if (d >= want || want <= 0) continue;
+            const wi = fixed[i] ? 0 : 1, wj = fixed[j] ? 0 : 1, ws = wi + wj; if (!ws) continue;
+            const c = (want - d) / ws / (d || 1);
+            x[i] -= dx * c * wi; y[i] -= dy * c * wi; z[i] -= dz * c * wi; x[j] += dx * c * wj; y[j] += dy * c * wj; z[j] += dz * c * wj;
+            if (wi) moved[i] = 1; if (wj) moved[j] = 1;
+          }
+        }
+      }
+    }
+    // put moved joints back onto the surface
+    for (let i = 0; i < n; i++) {
+      if (!moved[i]) continue;
+      const nx = N[3 * i], ny = N[3 * i + 1], nz = N[3 * i + 2], h = R * 0.5;
+      const hit = raycast(m, [x[i] + nx * h, y[i] + ny * h, z[i] + nz * h], [-nx, -ny, -nz]);
+      if (hit && hit.t < h * 3) { x[i] = hit.p[0]; y[i] = hit.p[1]; z[i] = hit.p[2]; N[3 * i] = hit.n[0]; N[3 * i + 1] = hit.n[1]; N[3 * i + 2] = hit.n[2]; }
+    }
+    save(f);
+  }
+  const pf = { frames, F, T };
+  AD.cache.pfKey = key; AD.cache.pf = pf;
+  return pf;
+}
+/** Path and ball rings on the canvas, for the editor overlay. */
+export function pushGuide(t: number): { pts: number[][]; balls: number[][] } {
+  if (!is3D()) return { pts: pushPath().pts, balls: ballsAt(t).map((b) => [b[0], b[1], P.aBallR]) };
+  const pp = pushPath3(); if (!pp) return { pts: [], balls: [] };
+  const o = [0, 0, 0, 0];
+  return {
+    pts: pp.pts.map((q) => { project(pp.V, q[0], q[1], q[2], o); return [o[0], o[1]]; }),
+    balls: ballsAt3(pp, frac(t / Math.max(0.5, P.aLoop)) * Math.max(0.5, P.aLoop)).map(([b]) => { project(pp.V, b[0], b[1], b[2], o); return [o[0], o[1], P.aBallR * o[3]]; }),
+  };
 }
 
 /* ---------- posing ---------- */
@@ -358,6 +501,24 @@ export function poseAt(t: number) {
     }
     for (let k = 0; k < m; k++) { const v = ee[k]; if (!v) continue; const a = g.edges[2 * k], b = g.edges[2 * k + 1]; if (v > e[a]) e[a] = v; if (v > e[b]) e[b] = v; }
     AD.e = e; AD.ee = ee;
+  } else if (mode === 'push' && is3D()) {
+    const pp = pushPath3();
+    if (pp) {
+      const { frames, F, T } = pushFrames3(pp), tt = frac(t / loop) * loop, gr = S.G.graph;
+      const fr = Math.min(F, (tt / T) * F), f0 = Math.min(F - 1, Math.floor(fr)), u = fr - f0, o0 = f0 * n * 3, o1 = (f0 + 1) * n * 3;
+      const back = Math.max(0.05, P.aBack), home = easeInOut(clamp01((tt / loop - (1 - back)) / back)), o = [0, 0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        const c = [0, 1, 2].map((a) => { const v = frames[o0 + 3 * i + a] + (frames[o1 + 3 * i + a] - frames[o0 + 3 * i + a]) * u, r = a === 0 ? gr.X3[i] : a === 1 ? gr.Y3[i] : gr.Z3[i]; return v + (r - v) * home; });
+        project(pp.V, c[0], c[1], c[2], o); X[i] = o[0]; Y[i] = o[1];
+      }
+      // cut lines crossing the opened part of the path, measured on the canvas
+      const p2 = pp.pts.map((q) => { project(pp.V, q[0], q[1], q[2], o); return [o[0], o[1]]; });
+      const cum = [0]; for (let i = 1; i < p2.length; i++) cum.push(cum[i - 1] + Math.hypot(p2[i][0] - p2[i - 1][0], p2[i][1] - p2[i - 1][1]));
+      const pp2 = { pts: p2, cum, len: cum[cum.length - 1] };
+      let front = 0;
+      if (tt >= T) front = pp2.len; else { for (const [b] of ballsAt3(pp, tt)) { project(pp.V, b[0], b[1], b[2], o); front = Math.max(front, nearestOnPath(pp2, o[0], o[1]).s); } front += P.aBallR * 0.4; }
+      cutLines(pp2, front);
+    }
   } else if (mode === 'push') {
     const { frames, F, T } = pushFrames(), tt = frac(t / loop) * loop;
     const fr = Math.min(F, (tt / T) * F), f0 = Math.min(F - 1, Math.floor(fr)), u = fr - f0, o0 = f0 * n * 2, o1 = (f0 + 1) * n * 2;
@@ -367,19 +528,10 @@ export function poseAt(t: number) {
       const sx = frames[o0 + 2 * i] + (frames[o1 + 2 * i] - frames[o0 + 2 * i]) * u, sy = frames[o0 + 2 * i + 1] + (frames[o1 + 2 * i + 1] - frames[o0 + 2 * i + 1]) * u;
       X[i] = sx + (AD.restX[i] - sx) * home; Y[i] = sy + (AD.restY[i] - sy) * home;
     }
-    // lines that cross the stretch of path the balls have opened come apart, and so do lines stretched too far;
-    // they reconnect once their ends are back to (almost) their designed length
-    const pp = pushPath(), balls = ballsAt(tt), E = g.edges, brk = Math.max(1.02, P.aBreak);
+    const pp = pushPath();
     let front = 0;
-    if (tt >= T) front = pp.len; else for (const bl of balls) front = Math.max(front, nearestOnPath(pp, bl[0], bl[1]).s);
-    front = tt >= T ? pp.len : front + P.aBallR * 0.4;
-    const draw = new Float32Array(m * 2), broken = new Set<number>();
-    for (let e = 0; e < m; e++) {
-      const a = E[2 * e], b = E[2 * e + 1], len = Math.hypot(X[b] - X[a], Y[b] - Y[a]), rest = AD.restLen[e];
-      const cut = len > rest * brk || (len > rest * 1.03 && crossesPath(pp, X[a], Y[a], X[b], Y[b], front));
-      if (cut) broken.add(a < b ? a * 1048576 + b : b * 1048576 + a); else draw[2 * e + 1] = 1;
-    }
-    AD.draw = draw; AD.broken = broken;
+    if (tt >= T) front = pp.len; else { for (const bl of ballsAt(tt)) front = Math.max(front, nearestOnPath(pp, bl[0], bl[1]).s); front += P.aBallR * 0.4; }
+    cutLines(pp, front);
   } else if (mode === 'step') {
     const { w } = weights(), N = Math.max(1, Math.round(P.aBeats)) * cyc, sd = P.aSeed * 7919;
     const fb = (t / loop) * N, k = ((Math.floor(fb) % N) + N) % N, tau = frac(fb);

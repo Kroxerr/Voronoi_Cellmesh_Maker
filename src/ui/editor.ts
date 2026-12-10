@@ -169,7 +169,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       (hint.querySelector('#hb-m') as HTMLInputElement).oninput = (e) => { P.markSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
     } else if (t === 'select') hint.innerHTML = '<span><b>Click</b> a point · <b>Shift</b> adds · <b>Drag</b> empty space for a marquee · <b>Drag</b> a selected point to move · <b>Del</b> removes</span>';
     else if (t === 'add') hint.innerHTML = `${chip}<span><b>Click</b> to place a point, keep holding to position it</span>`;
-    else if (t === 'orbit') hint.innerHTML = '<span><b>Drag</b> to turn the shape · <b>Shift</b>+drag moves it · <b>Alt</b>+scroll resizes it</span>';
+    else if (t === 'orbit') hint.innerHTML = '<span><b>Drag</b> to turn the shape · <b>Shift</b>+drag moves it · <b>Alt</b>+scroll resizes it · <b>Ctrl</b>+right-drag turns it with any tool</span>';
     else if (t === 'path') hint.innerHTML = '<span><b>Drag</b> to draw the path the balls follow (Push motion) · <b>Straight path</b> in the panel resets it</span>';
     else if (t === 'pin') hint.innerHTML = `<span><b>Click</b> a point to pin it in place · <b>Drag</b> across points to pin several · <b>Alt</b> unpins · <b>K</b> plays and pauses</span>`;
     else hint.innerHTML = '<span><b>Drag</b> to pan · <b>Ctrl</b>+scroll zooms · <b>Shift+1</b> fits the canvas</span>';
@@ -195,6 +195,8 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   cv.addEventListener('pointerdown', (e) => {
     cv.setPointerCapture(e.pointerId);
     const [sx, sy] = evPos(e), [wx, wy] = s2w(sx, sy);
+    // Ctrl + right-drag turns a 3D shape with any tool (Shift as well moves it)
+    if (e.button === 2 && (e.ctrlKey || e.metaKey) && is3D() && S.mode === 'design') { S.drag = { kind: 'orbit3', x: e.clientX, y: e.clientY, move: e.shiftKey }; cv.style.cursor = 'grabbing'; return; }
     const t = S.spaceDown || e.button === 1 ? 'pan' : S.tool;
     if (t === 'pan') { S.drag = { kind: 'pan', sx, sy, cx: S.cam.x, cy: S.cam.y }; cv.style.cursor = 'grabbing'; return; }
     if (e.button !== 0) return;
@@ -254,7 +256,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       emit(); inval(PAINT, false);
     }
     if (drag && (drag.kind === 'paint' || drag.kind === 'paint3') && drag.stroke.added === 0) S.undo.pop(); // nothing painted, nothing to undo
-    if (drag && drag.kind === 'orbit3') cv.style.cursor = 'grab';
+    if (drag && drag.kind === 'orbit3') cv.style.cursor = S.tool === 'orbit' ? 'grab' : 'default';
     if (drag && drag.kind === 'path' && drag.pts.length >= 2) {
       // light smoothing so a hand-drawn path gives an even glide
       const p = drag.pts.map((q: number[], i: number, a: number[][]) => i === 0 || i === a.length - 1 ? q : [(a[i - 1][0] + q[0] * 2 + a[i + 1][0]) / 4, (a[i - 1][1] + q[1] * 2 + a[i + 1][1]) / 4]);
@@ -266,6 +268,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   };
   cv.addEventListener('pointerup', endDrag);
   cv.addEventListener('pointercancel', endDrag);
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
   cv.addEventListener('pointerleave', () => { S.hover = null; inval(PAINT, false); });
   cv.addEventListener('wheel', (e) => {
     e.preventDefault(); const [sx, sy] = evPos(e);
@@ -301,7 +304,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (drag.kind === 'orbit3') {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
       if (drag.move || e.shiftKey) { P.oX += dx / S.cam.s; P.oY += dy / S.cam.s; }
-      else { P.oRy = ((P.oRy + dx * 0.4 + 540) % 360) - 180; P.oRx = clamp(P.oRx + dy * 0.4, -90, 90); }
+      else { const wrap = (v: number) => ((v + 540) % 360) - 180; P.oRy = Math.round(wrap(P.oRy + dx * 0.4) * 10) / 10; P.oRx = Math.round(wrap(P.oRx + dy * 0.4) * 10) / 10; }
       inval(LOOK); touch(); syncInspector(); return;
     }
     const { m, V, Z } = view3();
@@ -372,7 +375,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     const isEmpty = S.points.length === 0, anim = S.mode === 'animate';
     empty.hidden = emptyClosed || !isEmpty || !!S.drag || anim;
     emptyText.innerHTML = is3D()
-      ? '<h3>Paint points onto the shape</h3><p>Drag over the model with the brush and the mesh wraps around it. Use <b>Orbit</b> (O) to turn it, or <b>Fill surface</b> in 3D shape on the right to cover it all.</p>'
+      ? '<h3>Paint points onto the shape</h3><p>Drag over the model with the brush and the mesh wraps around it. Turn it with <b>Ctrl</b>+right-drag or the <b>Orbit</b> tool (O), or <b>Fill surface</b> in 3D shape on the right to cover it all.</p>'
       : '<h3>Paint points to grow a mesh</h3><p>Drag on the canvas with the brush. Points connect to their neighbours as you paint. Pick a colour in Colours on the right before painting each area.</p>';
     stats.hidden = isEmpty || anim;
     playbar.hidden = !anim;
