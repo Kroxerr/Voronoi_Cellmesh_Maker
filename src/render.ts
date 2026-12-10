@@ -3,6 +3,7 @@ import { S, groupById, withObject, is3D } from './state';
 import { drawMarkers } from './markers';
 import { objModel } from './engine';
 import { makeView, project } from './core/space';
+import { AN, pushPath, ballsAt } from './anim';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -124,6 +125,16 @@ function overlay(g: CanvasRenderingContext2D) {
   if (S.mode === 'animate') {
     const G = S.G; if (!G) return;
     const { X, Y } = G.graph;
+    // Push: the balls' path and where they are now (editor only)
+    const dr = S.drag;
+    if (P.aMode === 'push' && S.AD.ready) {
+      const pp = pushPath(); g.save(); g.lineWidth = 1.5 * k; g.strokeStyle = 'rgba(13,153,255,.55)'; g.setLineDash([6 * k, 5 * k]);
+      g.beginPath(); pp.pts.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.stroke();
+      g.setLineDash([]); g.strokeStyle = UI.accent; g.fillStyle = 'rgba(13,153,255,.06)';
+      for (const [bx, by] of ballsAt(AN.t)) { g.beginPath(); g.arc(bx, by, P.aBallR, 0, TAU); g.fill(); g.stroke(); }
+      g.restore();
+    }
+    if (dr && dr.kind === 'path') { g.save(); g.lineWidth = 2 * k; g.strokeStyle = UI.accent; g.beginPath(); dr.pts.forEach((q: number[], i: number) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.stroke(); g.restore(); }
     if (S.tool === 'pin') { g.fillStyle = 'rgba(13,153,255,.55)'; for (let i = 0; i < X.length; i++) { g.beginPath(); g.arc(X[i], Y[i], 2.2 * k, 0, TAU); g.fill(); } }
     G.pts.forEach((p: any, i: number) => {
       if (!p.pin) return;

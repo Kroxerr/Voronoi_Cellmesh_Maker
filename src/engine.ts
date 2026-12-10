@@ -6,7 +6,7 @@ import { S, BUILD, LOOK, groupById, is3D, Obj, withObject } from './state';
 import { gradLUT, hexRGB, rgbHex, q4, clamp } from './color';
 import { offsetPoly, cellOps, opsToPath } from './geom';
 import { packRadii } from './core/pack';
-import { getModel, makeView, project, depthBuffer, visibleAt, Model } from './core/space';
+import { getModel, makeView, project, depthBuffer, visibleAt, raycast, closestPoint, Model } from './core/space';
 import { AN, freeze, poseAt } from './anim';
 
 const P = S.P;
@@ -35,9 +35,39 @@ function computeBuild() {
     const pz = new Float64Array(n), nrm = new Float64Array(n * 3);
     pts.forEach((p, i) => { pz[i] = p.z || 0; nrm[3 * i] = p.nx || 0; nrm[3 * i + 1] = p.ny ?? 1; nrm[3 * i + 2] = p.nz || 0; });
     graph = buildGraph3(px, py, pz, nrm, grp, opts);
+    if (P.relax > 0) relaxOnSurface(graph, objModel());
   } else graph = buildGraph(px, py, grp, opts);
   S.G = { pts, graph, view: null };
   Object.assign(S.stats, { points: S.points.length, faces: graph.faces.length, counts: graph.counts, edges: graph.edges.length / 2, islands: graph.islands });
+}
+
+/** 3D relax: move each joint toward the middle of its neighbours, along the surface, then drop it back onto the model. */
+function relaxOnSurface(g: any, m: Model) {
+  const n = g.X3.length; if (n < 3) return;
+  const X = g.X3.slice(), Y = g.Y3.slice(), Z = g.Z3.slice(), N = g.N3.slice(), E = g.edges;
+  const nb: number[][] = Array.from({ length: n }, () => []);
+  for (let k = 0; k < E.length; k += 2) { nb[E[k]].push(E[k + 1]); nb[E[k + 1]].push(E[k]); }
+  let sp = 0, c = 0; for (let i = 0; i < n; i++) if (g.nn[i] > 0) { sp += g.nn[i]; c++; } sp = sp / (c || 1) || 0.05;
+  let t = P.relax * 6;
+  while (t > 1e-4) {
+    const lam = 0.5 * Math.min(1, t); t -= 1;
+    const nx = X.slice(), ny = Y.slice(), nz = Z.slice();
+    for (let i = 0; i < n; i++) {
+      const l = nb[i]; if (l.length < 2) continue;
+      let ax = 0, ay = 0, az = 0; for (const j of l) { ax += X[j]; ay += Y[j]; az += Z[j]; }
+      let dx = (ax / l.length - X[i]) * lam, dy = (ay / l.length - Y[i]) * lam, dz = (az / l.length - Z[i]) * lam;
+      // keep only the part of the move along the surface
+      const n0 = N[3 * i], n1 = N[3 * i + 1], n2 = N[3 * i + 2], dn = dx * n0 + dy * n1 + dz * n2;
+      dx -= dn * n0; dy -= dn * n1; dz -= dn * n2;
+      const px = X[i] + dx, py = Y[i] + dy, pz = Z[i] + dz, hgt = sp * 1.5;
+      let hit = raycast(m, [px + n0 * hgt, py + n1 * hgt, pz + n2 * hgt], [-n0, -n1, -n2]);
+      if (hit && hit.t > hgt * 3) hit = null;
+      if (hit) { nx[i] = hit.p[0]; ny[i] = hit.p[1]; nz[i] = hit.p[2]; N[3 * i] = hit.n[0]; N[3 * i + 1] = hit.n[1]; N[3 * i + 2] = hit.n[2]; }
+      else { const cp = closestPoint(m, px, py, pz); nx[i] = cp.p[0]; ny[i] = cp.p[1]; nz[i] = cp.p[2]; N[3 * i] = cp.n[0]; N[3 * i + 1] = cp.n[1]; N[3 * i + 2] = cp.n[2]; }
+    }
+    X.set(nx); Y.set(ny); Z.set(nz);
+  }
+  g.X3 = X; g.Y3 = Y; g.Z3 = Z; g.N3 = N;
 }
 
 /* ================= VIEW (3D) ================= */
@@ -109,6 +139,7 @@ function computeLook() {
   const anim = AN.on && AD.ready;
   const energyP: Float32Array | null = anim && AD.e ? AD.e : null, energyE: Float32Array | null = anim && AD.ee ? AD.ee : null;
   const pop: Float32Array | null = anim && AD.pop ? AD.pop : null, draw: Float32Array | null = anim && AD.draw ? AD.draw : null;
+  const broken: Set<number> | null = anim && AD.broken ? AD.broken : null;
   const bgRGB = hexRGB(P.bg), hiRGB = hexRGB(P.aHi), dim = energyP || energyE ? P.aDim : 0;
   const lit = (base: number[], lv: number) => mix(dim ? mix(base, bgRGB, dim) : base, hiRGB, lv / (LEVELS - 1));
   const level = (v: number) => Math.round(clamp(v, 0, 1) * (LEVELS - 1));
@@ -153,6 +184,7 @@ function computeLook() {
   if (P.fFill !== 'none' || (styled && P.lOn)) {
     for (const F of faces) {
       if (pop && F.some((v) => pop[v] < 0.999)) continue; // building: a face shows once all its corners are in
+      if (broken && F.some((v, k) => { const w = F[(k + 1) % F.length]; return broken.has(v < w ? v * 1048576 + w : w * 1048576 + v); })) continue; // pushed apart
       const q = new Float64Array(F.length * 2); F.forEach((v, k) => { q[2 * k] = X[v]; q[2 * k + 1] = Y[v]; });
       const h = three && F.filter(hid).length * 2 > F.length;
       const r = P.inset > 0 ? offsetPoly(q, P.inset / 2) : q;

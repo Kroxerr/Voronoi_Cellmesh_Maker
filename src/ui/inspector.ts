@@ -36,19 +36,103 @@ export function applyPreset(i: number) {
 }
 
 type Item = Record<string, any>;
+
+/** Hover descriptions for settings that don't carry their own `title`. */
+const TIPS: Record<string, string> = {
+  bg: 'Colour behind everything. Exported unless the background is transparent.',
+  transparent: 'Leave the background empty in PNG and SVG exports.',
+  bMode: 'Scatter fills the brush circle evenly. Line drops points along your stroke.',
+  bPressure: 'With a pen, pressing harder paints a bigger area.',
+  eraseSize: 'Diameter of the eraser, in px.',
+  pushSize: 'Diameter of the push tool, in px.',
+  pushStrength: 'How far points follow your drag. 100 moves them as far as you drag.',
+  mergeChaos: 'Randomness in which triangles merge, so quads and pentagons are spread less evenly.',
+  crossGroups: 'Off keeps each colour’s mesh separate from the others.',
+  bridges: 'Joins separate clusters with their shortest connections.',
+  seed: 'Changes the random choices (merging, random markers) without moving any points.',
+  cOn: 'Draw a circle on every point.',
+  cSizeMode: 'How circle sizes are set: grow until they touch, a share of the gap to the nearest point, one fixed radius, or bigger with more connections.',
+  cSize: 'Circle radius in px. On 3D shapes, circles further away get smaller.',
+  cVar: 'Random size differences between circles.',
+  cColorMode: 'Colour each circle by its point’s colour group, with one colour, or with the gradient below.',
+  cColor: 'Fill colour of every circle.',
+  cAlpha: 'Circle opacity.',
+  cBlend: 'How circles mix with what’s underneath them.',
+  cOrder: 'Draw circles underneath the lines or on top of them.',
+  lOn: 'Draw the mesh lines.',
+  lColorMode: 'One colour for all lines, a blend of the colour groups at both ends, or the gradient below.',
+  lColor: 'Colour of the lines, and of face outlines when faces are rounded or have gaps.',
+  lWidth: 'Line thickness in px.',
+  lAlpha: 'Line opacity.',
+  lBridgeDash: 'Draw the bridges between clusters as dashed lines.',
+  fFill: 'Fill the 3, 4 and 5-sided faces: by colour group, with one colour, or with the gradient.',
+  fColor: 'Fill colour of every face.',
+  fAlpha: 'Face opacity.',
+  round: 'Rounds the corners of each face. Lines then follow the rounded outlines.',
+  roundMax: 'Largest corner radius, in px.',
+  inset: 'Space between neighbouring faces, in px.',
+  mkOn: 'Shapes on vertices, optionally numbered.',
+  mkPlace: 'Only the points you mark with the marker brush, a random share of points, or both.',
+  mkShape: 'The marker shape, or your own SVG.',
+  mkSize: 'Marker size in px.',
+  mkFill: 'Fill the marker shape.',
+  mkFillColor: 'Marker fill colour.',
+  mkStroke: 'Marker outline thickness in px. 0 for none.',
+  mkStrokeColor: 'Marker outline colour.',
+  mkNum: 'Number each marker by the order its point was painted.',
+  mkNumColor: 'Colour of the numbers.',
+  mkNumSize: 'Number size relative to the marker.',
+  mkWeight: 'Font weight of the numbers.',
+  mkRotateNum: 'Numbers tilt along with their shape.',
+  gradSrc: 'What the gradient follows across the mesh.',
+  showHandles: 'Show every point as a dot while editing. Never exported.',
+  exportScale: 'Size multiplier for exported images: 2 doubles the pixels.',
+  shape: 'The model the points are painted on. Changing it moves the points onto the new shape.',
+  oRx: 'Tilts the shape toward or away from you.',
+  oRy: 'Spins the shape left or right.',
+  oRz: 'Rolls the shape around the viewing direction.',
+  oSize: 'Size of the shape on the canvas, in px. Alt+scroll on the canvas also resizes.',
+  oX: 'Horizontal position of the shape’s centre on the canvas.',
+  oY: 'Vertical position of the shape’s centre on the canvas.',
+  m3Alpha: 'Opacity of the guide model while editing.',
+  aMode: 'The kind of motion for this object. Each object can have its own.',
+  aLoop: 'Length of one seamless loop, in seconds.',
+  aWidth: 'Length of each pulse, as a share of the time between pulses.',
+  aDensity: 'Share of the edge loops that carry a highlight.',
+  aOvershoot: 'Joints overshoot a little and settle, instead of stopping dead.',
+  aHi: 'Colour of lit lines and joints.',
+  aSeed: 'Changes this motion’s random choices.',
+  aFps: 'Frames per second of exported video and frames.',
+  aJitter: 'Each joint also wobbles on its own, on top of the shared waves.',
+  aBreath: 'The whole mesh swells and shrinks around the pins, or around its centre with no pins.',
+  aPulse: 'Circles grow and shrink a little, each at its own moment.',
+};
 const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind?: string; items: Item[] }[] = [
   { id: 'objects', title: 'Objects', mode: 'both', items: [{ t: 'objects' }] },
   { id: 'anim', title: 'Animation', mode: 'animate', items: [
-    { t: 'select', k: 'aMode', label: 'Motion', opts: [['signal', 'Signal'], ['build', 'Build'], ['flow', 'Edge flow'], ['step', 'Step'], ['drift', 'Drift']], dirty: LK, after: () => A.refreshAnim() },
+    { t: 'select', k: 'aMode', label: 'Motion', opts: [['signal', 'Signal'], ['build', 'Build'], ['flow', 'Edge flow'], ['push', 'Push'], ['step', 'Step'], ['drift', 'Drift']], dirty: LK, after: () => A.refreshAnim() },
     { t: 'note', html: 'Pulses travel along the lines from start points and light up joints as they pass. The mesh itself stays still.', show: () => P.aMode === 'signal' },
     { t: 'note', html: 'Lines draw themselves in from the start points, joints pop in, everything holds, then retracts.', show: () => P.aMode === 'build' },
     { t: 'note', html: 'Highlights slide along edge loops: rows of lines that run straight through joints with four connections.', show: () => P.aMode === 'flow' },
     { t: 'note', html: 'Joints jump to new spots on a beat with snappy easing, then hold.', show: () => P.aMode === 'step' },
+    { t: 'note', html: 'Balls travel along a path and part the mesh. Joints get pushed aside and bump each other instead of piling up, stretched lines break, then everything springs back. Draw the path with the <b>Path</b> tool (D).', show: () => P.aMode === 'push' },
     { t: 'note', html: 'The original organic motion: joints drift on smooth waves.', show: () => P.aMode === 'drift' },
+    { t: 'buttons', items: [['Path tool', () => A.setTool('path')], ['Straight path', () => { P.aPath = []; inval(LK); touch(); syncInspector(); }]], show: () => P.aMode === 'push' },
     { t: 'note', id: 'pinNote', html: '', show: () => P.aMode !== 'flow' },
     { t: 'buttons', items: [['Pin tool', () => A.setTool('pin')], ['Pin outline', () => A.pinOuter()], ['Clear pins', () => A.clearPins()]], show: () => P.aMode !== 'flow' },
     { t: 'range', k: 'aLoop', label: 'Loop length', min: 1, max: 30, step: 0.5, unit: 's', dirty: LK },
-    { t: 'range', k: 'aCycles', label: 'Speed', min: 1, max: 6, step: 1, dirty: LK, title: 'Repeats per loop. Higher is faster and still loops seamlessly.' },
+    { t: 'range', k: 'aCycles', label: 'Speed', min: 1, max: 6, step: 1, dirty: LK, show: () => P.aMode !== 'push', title: 'Repeats per loop. Higher is faster and still loops seamlessly.' },
+    // push
+    { t: 'range', k: 'aAngle', label: 'Direction', min: -180, max: 180, step: 1, unit: '°', dirty: LK, show: () => P.aMode === 'push' && !(P.aPath && P.aPath.length >= 2), title: 'Direction of the straight path through the middle of the mesh. Draw a path with the Path tool for any route.' },
+    { t: 'range', k: 'aBallR', label: 'Ball size', min: 10, max: 800, step: 1, dirty: LK, show: () => P.aMode === 'push', title: 'Radius of each ball’s push field, in px.' },
+    { t: 'range', k: 'aBalls', label: 'Balls', min: 1, max: 8, step: 1, dirty: LK, show: () => P.aMode === 'push', title: 'Balls follow each other along the path.' },
+    { t: 'range', k: 'aTravel', label: 'Pass time', min: 0.1, max: 0.85, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'push', title: 'Share of the loop the balls take to cross. The rest of the loop lets the mesh settle back.' },
+    { t: 'range', k: 'aPush', label: 'Push strength', min: 0.05, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'push', title: 'How firmly a ball moves joints out of its way. 100 keeps them completely out of the ball.' },
+    { t: 'range', k: 'aSide', label: 'Part sideways', min: 0, max: 3, step: 0.05, pct: true, dirty: LK, show: () => P.aMode === 'push', title: 'Steers joints in front of a ball to the sides, so the mesh parts like water around a boat instead of being bulldozed ahead.' },
+    { t: 'range', k: 'aReturn', label: 'Return speed', min: 0.2, max: 10, step: 0.1, dirty: LK, show: () => P.aMode === 'push', title: 'How quickly joints spring back to where you designed them.' },
+    { t: 'range', k: 'aBreak', label: 'Break lines at', min: 1.05, max: 5, step: 0.05, unit: '×', dirty: LK, show: () => P.aMode === 'push', title: 'Lines stretched past this multiple of their designed length disconnect, and reconnect once they relax. Lines a ball sits on are always cut.' },
+    { t: 'check', k: 'aCollide', label: 'Joints bump each other', dirty: LK, show: () => P.aMode === 'push', title: 'Circles (or joints) push each other apart, so pushed points spread out instead of collapsing into one spot.' },
+    { t: 'range', k: 'aGap', label: 'Bump gap', min: 0, max: 40, step: 0.5, dirty: LK, show: () => P.aMode === 'push' && P.aCollide, title: 'Space kept between bumping circles, in px.' },
     // signal
     { t: 'range', k: 'aSources', label: 'Start points', min: 1, max: 12, step: 1, dirty: LK, show: () => (P.aMode === 'signal' || P.aMode === 'build') && !S.points.some((p) => p.pin), title: 'Where pulses start when nothing is pinned. Pinned points are the start points otherwise.' },
     { t: 'range', k: 'aWidth', label: 'Pulse length', min: 0.03, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'signal' },
@@ -126,7 +210,7 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
     { t: 'range', k: 'quadAmt', label: 'Quads', min: 0, max: 1, step: 0.01, pct: true, dirty: B, title: 'Share of triangle pairs merged into quads.' },
     { t: 'range', k: 'pentAmt', label: 'Pentagons', min: 0, max: 1, step: 0.01, pct: true, dirty: B, title: 'Share of leftover triangles merged into pentagons.' },
     { t: 'range', k: 'mergeChaos', label: 'Merge chaos', min: 0, max: 1, step: 0.01, pct: true, dirty: B },
-    { t: 'range', k: 'relax', label: 'Relax', min: 0, max: 1, step: 0.01, pct: true, dirty: B, title: 'Smooths vertex positions along the mesh.', show: () => !is3D() },
+    { t: 'range', k: 'relax', label: 'Relax', min: 0, max: 1, step: 0.01, pct: true, dirty: B, title: 'Evens out the mesh by moving each joint toward the middle of its neighbours. On 3D shapes the joints slide along the surface.' },
     { t: 'check', k: 'crossGroups', label: 'Connect different colours', dirty: B },
     { t: 'check', k: 'loose', label: 'Keep single edges between faces', dirty: B, title: 'Short connections that are not part of a face.' },
     { t: 'check', k: 'bridges', label: 'Bridge separate clusters', dirty: B },
@@ -216,7 +300,7 @@ function rangeCtl(it: Item, id: string, onChange: () => void) {
   n.onchange = () => { set(it.pct ? +n.value / 100 : +n.value); onChange(); };
   n.onkeydown = (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const st = (it.pct ? 0.01 : it.step) * (e.shiftKey ? 10 : 1); set(P[it.k] + (e.key === 'ArrowUp' ? st : -st)); onChange(); } };
   binds.push(() => { r.value = String(P[it.k]); n.value = fmt(it, P[it.k]); paintFill(); });
-  const lbl = h('label', { class: 'lbl scrub', for: id, title: it.title || 'Drag to adjust' }, it.label);
+  const lbl = h('label', { class: 'lbl scrub', for: id }, it.label);
   lbl.onpointerdown = (e) => {
     e.preventDefault(); lbl.setPointerCapture(e.pointerId);
     const x0 = e.clientX, v0 = P[it.k], span = it.max - it.min;
@@ -405,7 +489,7 @@ export function buildInspector(root: HTMLElement) {
         const sl = h('select', { class: 'inp', id }, ...it.opts.map(([v, l]: string[]) => h('option', { value: v }, l))) as HTMLSelectElement;
         sl.onchange = () => { P[it.k] = it.num ? +sl.value : sl.value; onChange(); };
         binds.push(() => { sl.value = String(P[it.k]); });
-        node = h('div', { class: 'row' }, h('label', { class: 'lbl', for: id, title: it.title || '' }, it.label), sl);
+        node = h('div', { class: 'row' }, h('label', { class: 'lbl', for: id }, it.label), sl);
       } else if (it.t === 'seg') {
         node = h('div', { class: 'seg', role: 'group' }, ...it.opts.map(([v, l]: string[]) => h('button', { type: 'button', 'data-v': v, onclick: () => { P[it.k] = v; binds.forEach((f) => f()); onChange(); } }, l)));
         binds.push(() => node.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.v === P[it.k]))));
@@ -413,13 +497,13 @@ export function buildInspector(root: HTMLElement) {
         const c = h('input', { type: 'checkbox', id }) as HTMLInputElement;
         c.onchange = () => { P[it.k] = c.checked; onChange(); };
         binds.push(() => { c.checked = P[it.k]; });
-        node = h('label', { class: 'check', title: it.title || '' }, c, it.label);
+        node = h('label', { class: 'check' }, c, it.label);
       } else if (it.t === 'gradient') node = gradientEditor((f) => binds.push(f));
       else if (it.t === 'groups') node = groupsCtl();
       else if (it.t === 'objects') node = objectsCtl();
       else if (it.t === 'font') node = fontCtl();
       else if (it.t === 'markshape') node = markShapeCtl();
-      else if (it.t === 'presets') node = h('div', { class: 'presets-row' }, ...PRESETS.map((p, i) => h('button', { class: 'btn', type: 'button', title: p.tip, onclick: () => applyPreset(i) }, p.name)));
+      else if (it.t === 'presets') node = h('div', { class: 'presets-row' }, ...PRESETS.map((p, i) => h('button', { class: 'btn', type: 'button', 'data-tip': p.tip + '. Keeps your colours.', onclick: () => applyPreset(i) }, p.name)));
       else if (it.t === 'buttons') node = h('div', { class: 'btns' }, ...it.items.map(([l, fn, cls]: any[]) => h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: fn }, l)));
       else if (it.t === 'size') {
         const w = h('input', { class: 'inp num', type: 'number', min: 16, max: 16000, 'aria-label': 'Canvas width' }) as HTMLInputElement;
@@ -430,12 +514,39 @@ export function buildInspector(root: HTMLElement) {
         binds.push(() => { w.value = String(P.W); hh.value = String(P.H); });
         node = h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Size'), h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr 28px', gap: '6px' } }, w, hh, swap));
       } else node = h('p', { class: 'hint', html: it.html, id: it.id || null });
+      const tip = it.title || (it.k && TIPS[it.k]) || (it.t === 'size' ? 'Canvas size in px. Painted points and shapes scale with it.' : '');
+      if (tip) { node.dataset.tip = tip; if (it.t === 'range') node.dataset.tipMore = 'Drag the name sideways to adjust. Hold Shift for fine steps.'; }
       it._el = node;
       body.append(node);
     });
     root.append(el);
   }
   syncInspector();
+  attachTips(root);
+}
+
+/* ---------- hover tips ---------- */
+let tipEl: HTMLDivElement | null = null, tipT = 0;
+function attachTips(root: HTMLElement) {
+  if ((root as any)._tips) return; (root as any)._tips = true;
+  const hide = () => { clearTimeout(tipT); tipEl?.classList.remove('on'); };
+  root.addEventListener('pointerover', (e) => {
+    const t = (e.target as HTMLElement).closest('[data-tip]') as HTMLElement | null;
+    clearTimeout(tipT);
+    if (!t) { tipEl?.classList.remove('on'); return; }
+    tipT = window.setTimeout(() => {
+      if (!tipEl) { tipEl = h('div', { class: 'ptip', role: 'tooltip' }); document.body.append(tipEl); }
+      tipEl.innerHTML = '';
+      tipEl.append(h('div', {}, t.dataset.tip!), t.dataset.tipMore ? h('div', { class: 'more' }, t.dataset.tipMore) : '');
+      const r = t.getBoundingClientRect(), pr = root.getBoundingClientRect();
+      tipEl.style.top = Math.max(8, Math.min(innerHeight - 8 - 120, r.top + r.height / 2 - 18)) + 'px';
+      tipEl.style.right = innerWidth - pr.left + 8 + 'px';
+      tipEl.classList.add('on');
+    }, 420);
+  });
+  root.addEventListener('pointerleave', hide);
+  root.addEventListener('pointerdown', hide);
+  root.addEventListener('scroll', hide, true);
 }
 
 export function refreshVis() { for (const sec of SCHEMA) for (const it of sec.items) if (it.show && it._el) it._el.hidden = !it.show(); }

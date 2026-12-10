@@ -4,6 +4,8 @@
 //   build   lines draw themselves in from the start points, joints pop in, hold, then everything retracts
 //   flow    highlights slide along edge loops (the rows a 3D artist would see in a quad mesh)
 //   step    joints jump to new spots on a beat with snappy easing, then hold
+//   push    balls travel along a path and part the mesh: points are shoved aside (circles collide instead of
+//           piling up), stretched lines break, and everything springs back before the loop ends
 //   drift   the original organic motion field
 // Per-object data lives in S.AD (swapped with the object); AN holds the shared clock.
 import { S, LOOK, inval } from './state';
@@ -177,13 +179,117 @@ function edgeLoops(): { edges: number[]; closed: boolean; off: number }[] {
   return loops;
 }
 
+/* ---------- push: balls on a path ---------- */
+/** The path the balls follow: the drawn one, or a straight line through the mesh at P.aAngle. Both ends are
+ *  extended so the balls start and finish clear of the mesh (that keeps the loop seamless). */
+export function pushPath(): { pts: number[][]; cum: number[]; len: number } {
+  const AD = S.AD, key = JSON.stringify(P.aPath) + ':' + P.aAngle + ':' + P.aBallR;
+  if (AD.cache?.ppKey === key) return AD.cache.pp;
+  let pts: number[][];
+  const X = AD.restX || S.G?.graph.X, Y = AD.restY || S.G?.graph.Y;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < (X?.length || 0); i++) { x0 = Math.min(x0, X[i]); x1 = Math.max(x1, X[i]); y0 = Math.min(y0, Y[i]); y1 = Math.max(y1, Y[i]); }
+  if (!isFinite(x0)) { x0 = 0; y0 = 0; x1 = P.W; y1 = P.H; }
+  const R = P.aBallR;
+  if (P.aPath && P.aPath.length >= 2) pts = P.aPath.map((p: number[]) => p.slice());
+  else {
+    const a = (P.aAngle * Math.PI) / 180, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, h = Math.hypot(x1 - x0, y1 - y0) / 2;
+    pts = [[cx - Math.cos(a) * h, cy - Math.sin(a) * h], [cx + Math.cos(a) * h, cy + Math.sin(a) * h]];
+  }
+  // extend both ends along their direction so the balls enter and leave from outside the mesh
+  const ext = (a: number[], b: number[]) => { const dx = a[0] - b[0], dy = a[1] - b[1], l = Math.hypot(dx, dy) || 1; return [a[0] + (dx / l) * R * 2.2, a[1] + (dy / l) * R * 2.2]; };
+  pts = [ext(pts[0], pts[1]), ...pts, ext(pts[pts.length - 1], pts[pts.length - 2])];
+  const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const pp = { pts, cum, len: cum[cum.length - 1] };
+  if (AD.cache) { AD.cache.ppKey = key; AD.cache.pp = pp; }
+  return pp;
+}
+const along = (pp: { pts: number[][]; cum: number[] }, s: number) => {
+  const { pts, cum } = pp; let i = 1; while (i < cum.length - 1 && cum[i] < s) i++;
+  const t = (s - cum[i - 1]) / Math.max(1e-9, cum[i] - cum[i - 1]), a = pts[i - 1], b = pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, (b[0] - a[0]) / l, (b[1] - a[1]) / l];
+};
+/** Ball centres and directions at time t (seconds): [x, y, dirX, dirY] each, only while on the path. */
+export function ballsAt(t: number) {
+  const pp = pushPath(), loop = Math.max(0.5, P.aLoop), T = Math.max(0.05, Math.min(0.95, P.aTravel)) * loop, B = Math.max(1, Math.round(P.aBalls)), gap = P.aBallR * 2.6;
+  const total = pp.len + (B - 1) * gap, out: number[][] = [];
+  for (let k = 0; k < B; k++) { const s = (t / T) * total - k * gap; if (s >= 0 && s <= pp.len && t <= T) out.push(along(pp, s)); }
+  return out;
+}
+
+/** Simulate one loop of the push motion at a fixed step and keep every frame, so scrubbing and export are exact. */
+function pushFrames() {
+  const AD = S.AD, n = AD.restX.length, pts = S.G.pts;
+  const key = [P.aLoop, P.aBallR, P.aBalls, P.aTravel, P.aPush, P.aSide, P.aReturn, P.aCollide, P.aGap, P.aAngle, JSON.stringify(P.aPath), pts.filter((p: any) => p.pin).map((p: any) => p.id).join(',')].join('|');
+  if (AD.cache.pfKey === key) return AD.cache.pf;
+  const fps = 40, loop = Math.max(0.5, P.aLoop), F = Math.max(2, Math.round(loop * fps)), dt = loop / F;
+  const RX = AD.restX, RY = AD.restY, x = Float64Array.from(RX), y = Float64Array.from(RY), vx = new Float64Array(n), vy = new Float64Array(n);
+  const frames = new Float32Array((F + 1) * n * 2), fixed = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (pts[i].pin) fixed[i] = 1;
+  // collision radius per joint: its circle, or a share of the spacing when circles are off
+  const sorted = Array.from(AD.restLen as Float64Array).sort((a, b) => a - b), med = sorted[sorted.length >> 1] || 20;
+  const rr = new Float64Array(n); let maxR = 0;
+  for (let i = 0; i < n; i++) { rr[i] = Math.max(AD.radii[i] || 0, med * 0.22); maxR = Math.max(maxR, rr[i]); }
+  const k = Math.max(0.2, P.aReturn) * 2, R = P.aBallR, gap = P.aGap, side = P.aSide, push = clamp01(P.aPush);
+  const cell = Math.max(2, maxR * 2 + gap), grid = new Map<number, number[]>();
+  const save = (f: number) => { const o = f * n * 2; for (let i = 0; i < n; i++) { frames[o + 2 * i] = x[i]; frames[o + 2 * i + 1] = y[i]; } };
+  save(0);
+  for (let f = 1; f <= F; f++) {
+    const t = f * dt;
+    // spring home (critically damped)
+    for (let i = 0; i < n; i++) {
+      if (fixed[i]) continue;
+      vx[i] += (k * k * (RX[i] - x[i]) - 2 * k * vx[i]) * dt; vy[i] += (k * k * (RY[i] - y[i]) - 2 * k * vy[i]) * dt;
+      x[i] += vx[i] * dt; y[i] += vy[i] * dt;
+    }
+    // balls shove joints out of their way; joints ahead of a ball are steered sideways so they part instead of piling up
+    for (const [bx, by, tx, ty] of ballsAt(t)) {
+      for (let i = 0; i < n; i++) {
+        if (fixed[i]) continue;
+        let dx = x[i] - bx, dy = y[i] - by; const lim = R + rr[i] * 0.6, d = Math.hypot(dx, dy);
+        if (d >= lim) continue;
+        if (d < 1e-6) { dx = -ty; dy = tx; } else { dx /= d; dy /= d; }
+        const ahead = dx * tx + dy * ty, sg = dx * ty - dy * tx >= 0 ? 1 : -1;
+        if (ahead > 0) { dx += side * ahead * ty * sg; dy -= side * ahead * tx * sg; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; }
+        const mv = (lim - d) * push;
+        x[i] += dx * mv; y[i] += dy * mv; vx[i] += (dx * mv) / dt * 0.25; vy[i] += (dy * mv) / dt * 0.25;
+      }
+    }
+    // joints (their circles) push each other apart instead of collapsing into one spot
+    if (P.aCollide) for (let it = 0; it < 2; it++) {
+      grid.clear();
+      for (let i = 0; i < n; i++) { const kk = Math.floor(x[i] / cell) * 65536 + Math.floor(y[i] / cell); (grid.get(kk) || grid.set(kk, []).get(kk)!).push(i); }
+      for (let i = 0; i < n; i++) {
+        const gx = Math.floor(x[i] / cell), gy = Math.floor(y[i] / cell);
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+          const l = grid.get((gx + ox) * 65536 + gy + oy); if (!l) continue;
+          for (const j of l) {
+            if (j <= i) continue;
+            const dx = x[j] - x[i], dy = y[j] - y[i], d = Math.hypot(dx, dy);
+            // never closer than they were at rest, so the designed mesh is stable
+            const want = Math.min(rr[i] + rr[j] + gap, Math.hypot(RX[j] - RX[i], RY[j] - RY[i]));
+            if (d >= want || want <= 0) continue;
+            const wi = fixed[i] ? 0 : 1, wj = fixed[j] ? 0 : 1, ws = wi + wj; if (!ws) continue;
+            const ux = d > 1e-9 ? dx / d : 1, uy = d > 1e-9 ? dy / d : 0, c = (want - d) / ws;
+            x[i] -= ux * c * wi; y[i] -= uy * c * wi; x[j] += ux * c * wj; y[j] += uy * c * wj;
+          }
+        }
+      }
+    }
+    save(f);
+  }
+  const pf = { frames, F };
+  AD.cache.pfKey = key; AD.cache.pf = pf;
+  return pf;
+}
+
 /* ---------- posing ---------- */
 /** Set the loaded object to time t (seconds). Repeats exactly every P.aLoop seconds. */
 export function poseAt(t: number) {
   const AD = S.AD; if (!AD.ready) return;
   const g = S.G.graph, n = AD.restX.length, m = g.edges.length >> 1, X = g.X, Y = g.Y;
   X.set(AD.restX); Y.set(AD.restY);
-  AD.e = AD.ee = AD.pop = AD.draw = null;
+  AD.e = AD.ee = AD.pop = AD.draw = AD.broken = null;
   AD.rad = AD.radii;
   const loop = Math.max(0.5, P.aLoop), cyc = Math.max(1, Math.round(P.aCycles)), phase = (t / loop) * cyc;
   const mode = P.aMode;
@@ -227,6 +333,29 @@ export function poseAt(t: number) {
     }
     for (let k = 0; k < m; k++) { const v = ee[k]; if (!v) continue; const a = g.edges[2 * k], b = g.edges[2 * k + 1]; if (v > e[a]) e[a] = v; if (v > e[b]) e[b] = v; }
     AD.e = e; AD.ee = ee;
+  } else if (mode === 'push') {
+    const { frames, F } = pushFrames(), fr = (frac(t / loop) * F), f0 = Math.min(F - 1, Math.floor(fr)), u = fr - f0;
+    const o0 = f0 * n * 2, o1 = (f0 + 1) * n * 2;
+    // the last stretch of the loop eases every joint fully home, so the end matches the start
+    const tail = clamp01((t / loop - 0.85) / 0.15), home = smooth(tail);
+    for (let i = 0; i < n; i++) {
+      const sx = frames[o0 + 2 * i] + (frames[o1 + 2 * i] - frames[o0 + 2 * i]) * u, sy = frames[o0 + 2 * i + 1] + (frames[o1 + 2 * i + 1] - frames[o0 + 2 * i + 1]) * u;
+      X[i] = sx + (AD.restX[i] - sx) * home; Y[i] = sy + (AD.restY[i] - sy) * home;
+    }
+    // lines break when stretched too far or when a ball sits on them
+    const balls = ballsAt(t), Rb = P.aBallR * 0.85, brk = Math.max(1.02, P.aBreak), E = g.edges;
+    const draw = new Float32Array(m * 2), broken = new Set<number>();
+    for (let e = 0; e < m; e++) {
+      const a = E[2 * e], b = E[2 * e + 1], ax = X[a], ay = Y[a], dx = X[b] - ax, dy = Y[b] - ay, L2 = dx * dx + dy * dy;
+      let cut = Math.sqrt(L2) > AD.restLen[e] * brk;
+      for (const [bx, by] of balls) {
+        if (cut) break;
+        const q = L2 > 0 ? clamp01(((bx - ax) * dx + (by - ay) * dy) / L2) : 0;
+        if (Math.hypot(ax + dx * q - bx, ay + dy * q - by) < Rb) cut = true;
+      }
+      if (cut) broken.add(a < b ? a * 1048576 + b : b * 1048576 + a); else draw[2 * e + 1] = 1;
+    }
+    AD.draw = draw; AD.broken = broken;
   } else if (mode === 'step') {
     const { w } = weights(), N = Math.max(1, Math.round(P.aBeats)) * cyc, sd = P.aSeed * 7919;
     const fb = (t / loop) * N, k = ((Math.floor(fb) % N) + N) % N, tau = frac(fb);

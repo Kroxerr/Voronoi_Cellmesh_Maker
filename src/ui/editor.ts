@@ -26,12 +26,13 @@ const TOOL_ICONS: Record<string, string> = {
   push: '<path d="M4 12h11"/><path d="M11 7l5 5-5 5"/><circle cx="19" cy="12" r="1.6"/><path d="M4 7.5h3M4 16.5h3"/>',
   mark: '<rect x="5" y="5" width="9" height="9" rx="1" transform="rotate(-8 9.5 9.5)"/><path d="M15 15l5 5M17.5 20H20v-2.5"/>',
   pin: '<circle cx="12" cy="9" r="4.5"/><path d="M12 13.5V21"/><circle cx="12" cy="9" r="1.2" fill="currentColor"/>',
+  path: '<circle cx="17" cy="7" r="3.5"/><path d="M3.5 20c3-1 4.5-4 6-7.5s3.5-4.5 4.5-4.5" stroke-dasharray="2.5 2.5"/>',
   orbit: '<ellipse cx="12" cy="12" rx="8.5" ry="3.6"/><path d="M12 3.5a8.5 8.5 0 010 17"/><path d="M15.6 6.2l1.6 2.3-2.7.4"/>',
   pan: '<path d="M8 12V6a1.5 1.5 0 013 0v5V4.5a1.5 1.5 0 013 0V11V6a1.5 1.5 0 013 0v7a6 6 0 01-6 6h-1a6 6 0 01-5-3l-2.5-4a1.4 1.4 0 012.3-1.6z"/>',
 };
 const TOOLS: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['select', 'Select and move', 'V'], ['add', 'Add single point', 'A'], ['pan', 'Hand', 'H']];
 const TOOLS3: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['orbit', 'Orbit (Shift moves)', 'O'], ['add', 'Add single point', 'A'], ['pan', 'Hand', 'H']];
-const ANIM_TOOLS: [string, string, string][] = [['pin', 'Pin points', 'P'], ['pan', 'Hand', 'H']];
+const ANIM_TOOLS: [string, string, string][] = [['pin', 'Pin points', 'P'], ['path', 'Draw ball path (Push)', 'D'], ['pan', 'Hand', 'H']];
 
 export function mountEditor(root: HTMLElement, files: FileOps) {
   root.innerHTML = '';
@@ -169,6 +170,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     } else if (t === 'select') hint.innerHTML = '<span><b>Click</b> a point · <b>Shift</b> adds · <b>Drag</b> empty space for a marquee · <b>Drag</b> a selected point to move · <b>Del</b> removes</span>';
     else if (t === 'add') hint.innerHTML = `${chip}<span><b>Click</b> to place a point, keep holding to position it</span>`;
     else if (t === 'orbit') hint.innerHTML = '<span><b>Drag</b> to turn the shape · <b>Shift</b>+drag moves it · <b>Alt</b>+scroll resizes it</span>';
+    else if (t === 'path') hint.innerHTML = '<span><b>Drag</b> to draw the path the balls follow (Push motion) · <b>Straight path</b> in the panel resets it</span>';
     else if (t === 'pin') hint.innerHTML = `<span><b>Click</b> a point to pin it in place · <b>Drag</b> across points to pin several · <b>Alt</b> unpins · <b>K</b> plays and pauses</span>`;
     else hint.innerHTML = '<span><b>Drag</b> to pan · <b>Ctrl</b>+scroll zooms · <b>Shift+1</b> fits the canvas</span>';
   }
@@ -196,6 +198,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     const t = S.spaceDown || e.button === 1 ? 'pan' : S.tool;
     if (t === 'pan') { S.drag = { kind: 'pan', sx, sy, cx: S.cam.x, cy: S.cam.y }; cv.style.cursor = 'grabbing'; return; }
     if (e.button !== 0) return;
+    if (t === 'path') { S.drag = { kind: 'path', pts: [[wx, wy]] }; if (P.aMode !== 'push') { P.aMode = 'push'; syncInspector(); A.refreshAnim(); } return; }
     if (t === 'pin') { snapshot(); const on = e.altKey ? false : null; const n = pinAt(wx, wy, on, 12 / S.cam.s); S.drag = { kind: 'pin', on: e.altKey ? false : true, moved: false }; if (n) { inval(LOOK); touch(); updateAnimPanel(); } else S.undo.pop(); return; }
     if (S.mode === 'animate') return;
     if (is3D()) { down3(t, e, wx, wy); return; }
@@ -225,6 +228,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (!drag) { cv.style.cursor = S.spaceDown || S.tool === 'pan' || S.tool === 'orbit' ? 'grab' : S.tool === 'select' && hit(wx, wy) ? 'move' : S.tool === 'add' ? 'crosshair' : ['brush', 'erase', 'push', 'mark'].includes(S.tool) ? 'none' : 'default'; return; }
     if (drag.kind === 'pan') { S.cam.x = drag.cx + sx - drag.sx; S.cam.y = drag.cy + sy - drag.sy; inval(PAINT, false); }
     else if (drag.kind.endsWith('3')) move3(drag, e, wx, wy);
+    else if (drag.kind === 'path') { const l = drag.pts[drag.pts.length - 1]; if (Math.hypot(wx - l[0], wy - l[1]) > 10 / S.cam.s) { drag.pts.push([wx, wy]); inval(PAINT, false); } }
     else if (drag.kind === 'pin') { if (pinAt(wx, wy, drag.on, 14 / S.cam.s)) { inval(LOOK); touch(); updateAnimPanel(); } }
     else if (drag.kind === 'paint') {
       // coalesced events keep fast strokes smooth
@@ -251,6 +255,11 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     }
     if (drag && (drag.kind === 'paint' || drag.kind === 'paint3') && drag.stroke.added === 0) S.undo.pop(); // nothing painted, nothing to undo
     if (drag && drag.kind === 'orbit3') cv.style.cursor = 'grab';
+    if (drag && drag.kind === 'path' && drag.pts.length >= 2) {
+      // light smoothing so a hand-drawn path gives an even glide
+      const p = drag.pts.map((q: number[], i: number, a: number[][]) => i === 0 || i === a.length - 1 ? q : [(a[i - 1][0] + q[0] * 2 + a[i + 1][0]) / 4, (a[i - 1][1] + q[1] * 2 + a[i + 1][1]) / 4]);
+      P.aPath = p.map((q: number[]) => [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10]); touch(); syncInspector(); invalAll(LOOK);
+    }
     if (drag && drag.pending) inval(BUILD);
     if (drag && drag.kind === 'pan') cv.style.cursor = S.tool === 'pan' || S.spaceDown ? 'grab' : 'default';
     S.drag = null; updateChrome(); emit();
@@ -331,6 +340,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (S.mode === 'animate') {
       if (k === 'k') togglePlay();
       else if (k === 'p') setTool('pin');
+      else if (k === 'd') setTool('path');
       else if (k === 'h') setTool('pan');
       return;
     }
