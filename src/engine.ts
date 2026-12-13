@@ -8,6 +8,7 @@ import { offsetPoly, cellOps, opsToPath } from './geom';
 import { packRadii } from './core/pack';
 import { getModel, makeView, project, depthBuffer, visibleAt, raycast, closestPoint, Model } from './core/space';
 import { AN, freeze, poseAt } from './anim';
+import { imageSampler } from './core/imagemask';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -133,7 +134,10 @@ function computeLook() {
   const needT = P.cColorMode === 'gradient' || P.lColorMode === 'gradient' || P.fFill === 'gradient';
   const t = needT ? pointValues() : null;
   const lutRGB = (v: number) => { const k = Math.round(clamp(v, 0, 1) * 255); return [lut.rgb[k * 3], lut.rgb[k * 3 + 1], lut.rgb[k * 3 + 2]]; };
-  const colorFor = (mode: string, solid: string, i: number) => (mode === 'group' ? groupRGB(pts[i].g) : mode === 'gradient' ? lutRGB(t![i]) : hexRGB(solid));
+  // image objects: colours and circle sizes can come from the picture under each point
+  const img = S.obj.kind === 'img' ? imageSampler(S.obj, P) : null;
+  const imgRGB = (i: number, solid: string) => (img && img.rgb(X[i], Y[i])) || hexRGB(solid);
+  const colorFor = (mode: string, solid: string, i: number) => (mode === 'group' ? groupRGB(pts[i].g) : mode === 'gradient' ? lutRGB(t![i]) : mode === 'image' ? imgRGB(i, solid) : hexRGB(solid));
 
   // animation: highlight energy (signal, flow) and build progress
   const anim = AN.on && AD.ready;
@@ -164,7 +168,7 @@ function computeLook() {
       if (AN.on && AD.rad && AD.rad.length === n) r = AD.rad[i]; // animating: sizes stay as designed
       else if (packed) r = packed[i];
       else {
-        r = P.cSizeMode === 'fit' ? Math.min(nnPx(i) || cap, cap) * 0.5 * P.cFit : P.cSizeMode === 'degree' ? P.cSize * persp(i) * Math.sqrt(Math.max(deg[i], 0.5) / avgDeg) : P.cSize * persp(i);
+        r = P.cSizeMode === 'tone' ? P.cSize * (img ? 0.1 + 1.4 * img.tone(X[i], Y[i]) : 1) : P.cSizeMode === 'fit' ? Math.min(nnPx(i) || cap, cap) * 0.5 * P.cFit : P.cSizeMode === 'degree' ? P.cSize * persp(i) * Math.sqrt(Math.max(deg[i], 0.5) / avgDeg) : P.cSize * persp(i);
         r *= 1 + P.cVar * (pts[i].r * 2 - 1);
       }
       let c = colorFor(P.cColorMode, P.cColor, i);
@@ -195,6 +199,7 @@ function computeLook() {
       let col: number[];
       if (P.fFill === 'group') { const votes = new Map<number, number>(); for (const v of F) votes.set(pts[v].g, (votes.get(pts[v].g) || 0) + 1); let best = pts[F[0]].g, bc = 0; for (const [g, c] of votes) if (c > bc) { bc = c; best = g; } col = groupRGB(best); }
       else if (P.fFill === 'gradient') { let s = 0; for (const v of F) s += t![v]; col = lutRGB(s / F.length); }
+      else if (P.fFill === 'image') { const c = [0, 0, 0]; for (const v of F) { const q = imgRGB(v, P.fColor); c[0] += q[0]; c[1] += q[1]; c[2] += q[2]; } col = c.map((x) => x / F.length); }
       else col = hexRGB(P.fColor);
       if (energyP) { let s = 0; for (const v of F) s += energyP[v]; col = lit(col, level((s / F.length) * 0.6)); }
       faceItems.push({ ops, c: hexOf(col), h });

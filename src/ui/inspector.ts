@@ -9,6 +9,7 @@ import { h, icon, toast } from './dom';
 import { gradientEditor } from './gradient';
 import { labelFont, useFontFile, forgetFont, parseSvg } from '../markers';
 import { pickFile } from '../platform';
+import { prepareImage, fitImage, imageReady, generateImagePoints } from '../core/imagemask';
 import { A } from './actions';
 import { colorInput } from './colorpicker';
 
@@ -16,7 +17,12 @@ const P: any = S.P;
 const B = BUILD, LK = LOOK, PT = PAINT;
 const usesGrad = () => P.cColorMode === 'gradient' || P.lColorMode === 'gradient' || P.fFill === 'gradient';
 const styled = () => P.round > 0 || P.inset > 0;
-const COLOR_MODES = [['group', 'Colour group'], ['solid', 'Single colour'], ['gradient', 'Gradient']];
+const COLOR_MODES = [['group', 'Colour group'], ['solid', 'Single colour'], ['gradient', 'Gradient'], ['image', 'Image colour']];
+/** Options that only make sense on image objects. */
+const IMG_ONLY = new Set(['image', 'tone']);
+const isImg = () => S.obj.kind === 'img';
+/** Mask and spacing changes spread the points again (when Update points automatically is on). */
+const regen = () => { if (P.iAuto) A.regenImage(true); };
 
 /** Look presets. They change the style (what's shown, sizes, widths) but keep your colours, colour modes and background.
  *  Looks with single-colour dots take the line colour for them, so the dots always show on your background. */
@@ -188,6 +194,27 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
     { t: 'check', k: 'm3Show', label: 'Show model while editing', dirty: PT, title: 'The model is only a painting guide. It never exports.' },
     { t: 'range', k: 'm3Alpha', label: 'Model opacity', min: 0.05, max: 1, step: 0.01, pct: true, dirty: PT, show: () => P.m3Show },
   ] },
+  { id: 'image', title: 'Image', kind: 'img', items: [
+    { t: 'buttons', items: [['Import image…', () => A.importImage()], ['Spread points again', () => A.regenImage(false), 'primary']] },
+    { t: 'note', id: 'imgNote', html: '' },
+    { t: 'seg', k: 'iMode', opts: [['bright', 'Brightest areas'], ['dark', 'Darkest areas']], dirty: PT, after: regen },
+    { t: 'range', k: 'iThresh', label: 'Threshold', min: 0, max: 1, step: 0.01, pct: true, dirty: PT, after: regen, title: 'Brightness where the mask starts. In Brightest areas, everything brighter than this gets points; in Darkest areas, everything darker.' },
+    { t: 'range', k: 'iSoft', label: 'Smoothing', min: 0, max: 12, step: 1, dirty: PT, after: regen, title: 'Blurs the picture before the mask is made, so the mask has smoother edges and fewer specks.' },
+    { t: 'select', k: 'iMaskShow', label: 'Mask preview', opts: [['tint', 'Tint'], ['bw', 'Black and white'], ['off', 'Off']], dirty: PT, title: 'Shows the mask over the picture while you edit. Never exported.' },
+    { t: 'range', k: 'iSpacing', label: 'Spacing', min: 4, max: 200, step: 1, dirty: PT, after: regen, title: 'Distance between points, in px.' },
+    { t: 'range', k: 'iVar', label: 'Density by tone', min: 0, max: 1, step: 0.01, pct: true, dirty: PT, after: regen, title: 'Packs points closer where the picture is brightest (or darkest) and spreads them out near the threshold. 0 spaces them evenly.' },
+    { t: 'check', k: 'iEdge', label: 'Trace outlines first', dirty: PT, after: regen, title: 'Places points along the edge of the mask before filling the inside, so shapes keep a crisp silhouette.' },
+    { t: 'range', k: 'iSeed', label: 'Seed', min: 1, max: 999, step: 1, dirty: PT, after: regen, title: 'Another random spread with the same settings.' },
+    { t: 'check', k: 'iAuto', label: 'Update points automatically', title: 'Spread the points again whenever a mask or spacing setting changes. This replaces your point edits (Ctrl+Z brings them back). Turn it off to keep hand-edited points while you try settings.' },
+    { t: 'note', html: 'The points are yours to edit: <b>Select</b> (V) to drag them, <b>Add</b> (A), <b>Paint</b> (B), <b>Erase</b> (E) and <b>Push</b> (P) all work here.' },
+    { t: 'check', k: 'iShow', label: 'Show image while editing', dirty: PT },
+    { t: 'check', k: 'iExport', label: 'Include image in export', dirty: PT, title: 'Puts the picture under the mesh in PNG and SVG exports, for posters that combine the photo and the mesh.' },
+    { t: 'range', k: 'iAlpha', label: 'Image opacity', min: 0.02, max: 1, step: 0.01, pct: true, dirty: PT, show: () => P.iShow || P.iExport },
+    { t: 'range', k: 'iSize', label: 'Width', min: 20, max: 16000, step: 1, dirty: PT, after: regen, title: 'Width of the picture on the canvas, in px.' },
+    { t: 'range', k: 'iX', label: 'X', min: -4000, max: 16000, step: 1, dirty: PT, after: regen, title: 'Centre of the picture.' },
+    { t: 'range', k: 'iY', label: 'Y', min: -4000, max: 16000, step: 1, dirty: PT, after: regen, title: 'Centre of the picture.' },
+    { t: 'buttons', items: [['Fit to canvas', () => A.fitImage()]] },
+  ] },
   { id: 'groups', title: 'Colours', items: [{ t: 'groups' }] },
   { id: 'brush', title: 'Brushes', items: [
     { t: 'seg', k: 'bMode', opts: [['scatter', 'Scatter'], ['line', 'Line']], after: () => A.refreshHint() },
@@ -217,7 +244,7 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
   ] },
   { id: 'circles', title: 'Circles', items: [
     { t: 'check', k: 'cOn', label: 'Circles on points', dirty: LK },
-    { t: 'select', k: 'cSizeMode', label: 'Size', opts: [['pack', 'Grow until touching'], ['fit', 'Fit to spacing'], ['fixed', 'Fixed'], ['degree', 'By number of links']], dirty: LK, show: () => P.cOn },
+    { t: 'select', k: 'cSizeMode', label: 'Size', opts: [['pack', 'Grow until touching'], ['fit', 'Fit to spacing'], ['fixed', 'Fixed'], ['degree', 'By number of links'], ['tone', 'By image tone']], dirty: LK, show: () => P.cOn },
     { t: 'range', k: 'cGap', label: 'Gap', min: 0, max: 60, step: 0.5, dirty: LK, show: () => P.cOn && P.cSizeMode === 'pack', title: 'Minimum space left between touching circles.' },
     { t: 'range', k: 'cGrowVar', label: 'Growth variation', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.cOn && P.cSizeMode === 'pack', title: 'Circles grow at different speeds, so sizes vary more. 0 grows them all equally.' },
     { t: 'range', k: 'cMaxR', label: 'Max radius', min: 0, max: 400, step: 1, dirty: LK, show: () => P.cOn && P.cSizeMode === 'pack', title: '0 means no limit.' },
@@ -389,7 +416,9 @@ function groupsCtl() {
 const OBJ_ICON: Record<string, string> = {
   '2d': '<svg viewBox="0 0 24 24"><path d="M4 6l6-2 6 3 4-1-1 7 1 6-6 1-5-2-5 1 1-7z"/><path d="M10 4l1 8-7-1M11 12l5-5M11 12l3 7M11 12l-5 7"/></svg>',
   '3d': '<svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>',
+  img: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M4 17l5-4.5 3.5 3 3-2.5 4.5 4"/></svg>',
 };
+const OBJ_KIND_NAME: Record<string, string> = { '2d': '2D mesh', '3d': '3D shape', img: 'Image mesh' };
 function objectsCtl() {
   const list = h('div', { class: 'objs', role: 'listbox', 'aria-label': 'Objects' });
   const pick = (o: Obj) => { if (o.id === S.activeId) return; setActive(o.id); A.objectChanged(); };
@@ -417,7 +446,7 @@ function objectsCtl() {
       const n = o.id === S.activeId ? S.points.length : o.points.length;
       const row = h('div', { class: 'grow-row obj-row' + (o.id === S.activeId ? ' active' : ''), role: 'option', 'aria-selected': String(o.id === S.activeId), tabindex: 0, draggable: 'true', title: 'Drag to reorder',
         onclick: () => pick(o), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(o); } } },
-        h('span', { class: 'kind', html: OBJ_ICON[o.kind], title: o.kind === '3d' ? '3D shape' : '2D mesh' }), name, h('span', { class: 'cnt' }, String(n)), eye, more);
+        h('span', { class: 'kind', html: OBJ_ICON[o.kind], title: OBJ_KIND_NAME[o.kind] }), name, h('span', { class: 'cnt' }, String(n)), eye, more);
       row.ondragstart = (e) => { dragId = o.id; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', String(o.id)); };
       row.ondragover = (e) => { if (!dragId) return; e.preventDefault(); row.classList.add('drop'); };
       row.ondragleave = () => row.classList.remove('drop');
@@ -432,7 +461,8 @@ function objectsCtl() {
     ...SHAPES3.map(([k, l]) => ({ label: l, run: () => { snapshot(); addObject(makeObject('3d', l, { shape: k })); touch(); A.objectChanged(); } })),
     'sep', { label: 'Import OBJ…', run: () => { snapshot(); addObject(makeObject('3d', 'Model', { shape: 'custom' })); A.objectChanged(); A.importOBJ(); } },
   ]) }) as HTMLButtonElement;
-  return h('div', { class: 'groups-wrap' }, list, h('div', { class: 'btns' }, add2, add3), h('p', { class: 'hint' }, 'Each object has its own points, colours and look. Top of the list is in front.'));
+  const addI = h('button', { class: 'btn', type: 'button', title: 'A mesh grown from the brightest or darkest parts of a picture', html: `${icon('plus')}<span>Image</span>`, onclick: () => { snapshot(); addObject(makeObject('img')); touch(); A.objectChanged(); A.importImage(); } });
+  return h('div', { class: 'groups-wrap' }, list, h('div', { class: 'btns obj-add' }, add2, add3, addI), h('p', { class: 'hint' }, 'Each object has its own points, colours and look. Top of the list is in front. You can also drop a picture on the window to start an image mesh.'));
 }
 function moveObj(o: Obj, to: number) {
   snapshot(); syncObj();
@@ -449,7 +479,7 @@ function removeObj(o: Obj) {
 function duplicate(o: Obj) {
   snapshot(); syncObj();
   const c = makeObject(o.kind, o.name + ' copy', clone(o.look));
-  c.groups = o.groups.map((g) => ({ ...g })); c.activeGroup = o.activeGroup; c.markShape = o.markShape; c.custom = o.custom; c.visible = o.visible;
+  c.groups = o.groups.map((g) => ({ ...g })); c.activeGroup = o.activeGroup; c.markShape = o.markShape; c.custom = o.custom; c.image = o.image; c.visible = o.visible;
   c.points = o.points.map((p) => ({ ...p, id: S.nextId++ }));
   setActive(o.id); addObject(c); touch(); A.objectChanged();
 }
@@ -465,6 +495,58 @@ A.importOBJ = async () => {
     syncInspector(); inval(BUILD); touch(); toast(`Imported ${S.obj.custom.name} (${S.obj.custom.f.length / 3} triangles)`);
   } catch (err) { toast((err as Error).message, true); }
 };
+/* ---------- image objects ---------- */
+const IMG_FILTER = [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }];
+function imgNote() {
+  const el = document.getElementById('imgNote'); if (!el) return;
+  const im = S.obj.image;
+  el.innerHTML = im ? `<b>${im.name.replace(/[<>&]/g, '')}</b> · ${im.w} × ${im.h} px · ${S.points.length} points` : 'No picture yet. <b>Import image…</b> or drop a picture on the window.';
+}
+/** Put a picture into the loaded image object, fit it to the canvas and spread points over it. */
+async function setImage(dataUrl: string, fileName: string) {
+  const img = await prepareImage(dataUrl, fileName);
+  S.obj.image = img; fitImage(img, P);
+  if (/^Image( \d+)?$/.test(S.obj.name)) S.obj.name = img.name || S.obj.name;
+  await imageReady(S.obj);
+  const n = generateImagePoints();
+  inval(BUILD); touch(); emit(); syncInspector();
+  toast(n > 0 ? `Spread ${n} points over the ${P.iMode === 'dark' ? 'darkest' : 'brightest'} areas. Threshold and Spacing change them.` : 'No part of the picture passes the threshold yet. Try moving Threshold.');
+}
+A.importImage = async () => {
+  if (!isImg()) return;
+  try {
+    const f = await pickFile(IMG_FILTER, 'dataurl'); if (!f) { syncInspector(); return; }
+    if (S.points.length) snapshot();
+    await setImage(f.dataUrl!, f.name);
+  } catch (err) { toast((err as Error).message, true); }
+};
+/** A picture dropped on the window: put it in the active image object if it has none yet, otherwise start a new one. */
+A.dropImage = async (dataUrl: string, name: string) => {
+  try {
+    snapshot();
+    if (!(isImg() && !S.obj.image)) { addObject(makeObject('img')); A.objectChanged(); }
+    await setImage(dataUrl, name);
+  } catch (err) { toast((err as Error).message, true); }
+};
+let lastRegen = 0, regenQueued = false;
+/** Spread the points over the mask again. `live` comes from dragging a setting: one undo step per gesture, at most once a frame. */
+A.regenImage = (live: boolean) => {
+  if (!isImg()) return;
+  if (!S.obj.image) { if (!live) A.importImage(); return; }
+  const now = performance.now();
+  if (!live || now - lastRegen > 700) snapshot();
+  lastRegen = now;
+  if (regenQueued) return;
+  regenQueued = true;
+  requestAnimationFrame(() => {
+    regenQueued = false;
+    if (!isImg()) return;
+    const n = generateImagePoints();
+    if (n < 0) { toast('The picture is still loading. Try again in a moment.'); return; }
+    inval(BUILD); touch(); emit(); imgNote();
+  });
+};
+A.fitImage = () => { if (!S.obj.image) return; fitImage(S.obj.image, P); syncInspector(); inval(PAINT); touch(); regen(); };
 void withObject;
 
 export function buildInspector(root: HTMLElement) {
@@ -484,7 +566,7 @@ export function buildInspector(root: HTMLElement) {
       if (it.t === 'range') node = rangeCtl(it, id, onChange);
       else if (it.t === 'color') node = colorCtl(it, id, onChange);
       else if (it.t === 'select') {
-        const sl = h('select', { class: 'inp', id }, ...it.opts.map(([v, l]: string[]) => h('option', { value: v }, l))) as HTMLSelectElement;
+        const sl = h('select', { class: 'inp', id }, ...it.opts.filter(([v]: string[]) => isImg() || !IMG_ONLY.has(v)).map(([v, l]: string[]) => h('option', { value: v }, l))) as HTMLSelectElement;
         sl.onchange = () => { P[it.k] = it.num ? +sl.value : sl.value; onChange(); };
         binds.push(() => { sl.value = String(P[it.k]); });
         node = h('div', { class: 'row' }, h('label', { class: 'lbl', for: id }, it.label), sl);
@@ -552,4 +634,5 @@ export function syncInspector() {
   binds.forEach((f) => f()); refreshVis();
   const note = document.getElementById('objNote');
   if (note && is3D()) note.innerHTML = P.shape === 'custom' && S.obj.custom ? `Model: <b>${S.obj.custom.name}</b>, ${S.obj.custom.f.length / 3} triangles.` : 'Changing the shape moves the painted points onto the new one.';
+  if (isImg()) imgNote();
 }
