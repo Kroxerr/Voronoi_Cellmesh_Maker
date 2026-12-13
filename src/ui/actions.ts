@@ -24,4 +24,8 @@ export const A: {
   dropImage: (dataUrl: string, name: string) => void;
   regenImage: (live: boolean) => void;
   fitImage: () => void;
+  textRegen: () => void;
+  addText: (x?: number, y?: number) => void;
+  convertText: () => void;
+  editText: () => void;
 } = {} as any;

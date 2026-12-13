@@ -9,6 +9,7 @@ import { packRadii } from './core/pack';
 import { getModel, makeView, project, depthBuffer, visibleAt, raycast, closestPoint, Model } from './core/space';
 import { AN, freeze, poseAt } from './anim';
 import { imageSampler } from './core/imagemask';
+import { textEdgeFilter } from './text';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -30,6 +31,7 @@ function computeBuild() {
   const opts = {
     reach: P.reach, maxEdge: P.maxEdge, sliver: P.sliver, crossGroups: P.crossGroups, loose: P.loose,
     bridges: P.bridges, bridgeReach: P.bridgeReach, quadAmt: P.quadAmt, pentAmt: P.pentAmt, mergeChaos: P.mergeChaos, seed: P.seed, relax: P.relax,
+    keepEdge: S.obj.kind === 'text' && P.tClip ? textEdgeFilter(pts) : undefined,
   };
   let graph;
   if (is3D()) {

@@ -2,6 +2,7 @@
 // Version 2 files (one mesh per document) open as a document with a single 2D object.
 import { S, DEFAULTS, BUILD, DOC_KEYS, OBJ_KEYS, inval, newGroups, makeObject, syncObj, setActive, clone, Obj } from './state';
 import { parseSvg } from './markers';
+import { prepareTextObjects } from './text';
 
 export const PROJECT_FILTER = [{ name: 'Cellmesh project', extensions: ['cellmesh'] }];
 const VERSION = 3;
@@ -16,10 +17,12 @@ export function serialize() {
     objects: S.objects.map((o) => ({
       name: o.name, kind: o.kind, visible: o.visible, settings: o.look,
       groups: o.groups, activeGroup: o.activeGroup,
-      // 2D: [x, y, group, size seed, marked, pinned]; 3D adds [z, nx, ny, nz] on the model
+      // 2D: [x, y, group, size seed, marked, pinned]; 3D adds [z, nx, ny, nz] on the model; text adds [made from the text]
       points: o.points.map((p) => o.kind === '3d'
         ? [r5(p.x), r5(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0, r5(p.z || 0), r5(p.nx || 0), r5(p.ny || 0), r5(p.nz || 0)]
-        : [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0]),
+        : o.kind === 'text'
+          ? [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0, p.t ? 1 : 0]
+          : [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0]),
       markShape: o.markShape ? { name: o.markShape.name, text: o.markShape.txt } : null,
       custom: o.custom,
       image: o.image,
@@ -27,10 +30,11 @@ export function serialize() {
   });
 }
 
-function readPoints(list: any[], groups: any[]) {
+function readPoints(list: any[], groups: any[], kind: string) {
   return (list || []).map(([x, y, g, r, m, pin, z, nx, ny, nz]: number[]) => {
     const p: any = { x, y, g: g ?? groups[0].id, r: r ?? Math.random(), m: m ? 1 : 0, pin: pin ? 1 : 0, id: S.nextId++ };
-    if (z !== undefined) Object.assign(p, { z, nx, ny, nz });
+    if (kind === 'text') { if (z) p.t = 1; }
+    else if (z !== undefined) Object.assign(p, { z, nx, ny, nz });
     return p;
   });
 }
@@ -49,11 +53,12 @@ export async function deserialize(text: string, path: string | null, fileName: s
   for (const d of objs) {
     const look: Record<string, any> = {};
     for (const k of OBJ_KEYS) if (d.settings && k in d.settings) look[k] = d.settings[k];
-    const o: Obj = makeObject(d.kind === '3d' || d.kind === 'img' ? d.kind : '2d', d.name, look);
+    const kind = d.kind === '3d' || d.kind === 'text' || d.kind === 'img' ? d.kind : '2d';
+    const o: Obj = makeObject(kind, d.name, look);
     o.visible = d.visible !== false;
     o.groups = Array.isArray(d.groups) && d.groups.length ? d.groups : newGroups();
     o.activeGroup = o.groups.some((g: any) => g.id === d.activeGroup) ? d.activeGroup : o.groups[0].id;
-    o.points = readPoints(d.points, o.groups);
+    o.points = readPoints(d.points, o.groups, kind);
     o.markShape = d.markShape ? parseSvg(d.markShape.text, d.markShape.name) : null;
     o.custom = d.custom || null;
     o.image = d.image && typeof d.image.src === 'string' && /^data:image\//.test(d.image.src) ? d.image : null;
@@ -66,6 +71,8 @@ export async function deserialize(text: string, path: string | null, fileName: s
   S.name = data.name || fileName.replace(/\.cellmesh$/i, '');
   S.filePath = path; S.modified = false;
   inval(BUILD, false);
+  // text objects keep their saved points; their fonts load in the background for cutting lines between letters
+  void prepareTextObjects(() => {});
 }
 
 /* ---------- recent files (desktop only) ---------- */

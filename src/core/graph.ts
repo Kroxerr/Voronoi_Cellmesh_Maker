@@ -18,6 +18,7 @@ export interface GraphOpts {
   mergeChaos: number;   // randomness in merge order
   seed: number;
   relax: number;        // smoothing of vertex positions along the mesh
+  keepEdge?: (u: number, v: number) => boolean; // optional extra test (text objects: stay on the letters)
 }
 export interface Graph {
   X: Float64Array; Y: Float64Array;      // display positions (after relax; projected on screen for 3D)
@@ -107,7 +108,7 @@ function finishGraph(px: Float64Array, py: Float64Array, pz: Float64Array | null
   const kept = new Set<number>();
   for (let k = 0; k < all.length; k += 2) {
     const u = all[k], v = all[k + 1], l = len[k / 2], local = (nn[u] + nn[v]) / 2;
-    if (l <= o.reach * local && (!o.maxEdge || is3 || l <= o.maxEdge) && okPair(u, v)) kept.add(ek(u, v));
+    if (l <= o.reach * local && (!o.maxEdge || is3 || l <= o.maxEdge) && okPair(u, v) && (!o.keepEdge || o.keepEdge(u, v))) kept.add(ek(u, v));
   }
 
   // triangles whose three edges survived and that aren't slivers
