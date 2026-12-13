@@ -1,19 +1,56 @@
 // .cellmesh project files: document settings and the objects (each with its settings, colour groups and points), as JSON.
+// Everything a project needs travels inside the file: pictures of image objects and imported 3D models are embedded,
+// and so are font files loaded for text objects and for the vertex numbers (base64), so a project opens the same anywhere.
 // Version 2 files (one mesh per document) open as a document with a single 2D object.
 import { S, DEFAULTS, BUILD, DOC_KEYS, OBJ_KEYS, inval, newGroups, makeObject, syncObj, setActive, clone, Obj } from './state';
-import { parseSvg } from './markers';
-import { prepareTextObjects } from './text';
+import { parseSvg, labelFont, useFontFile } from './markers';
+import { prepareTextObjects, textFontFile, loadTextFont } from './text';
 
 export const PROJECT_FILTER = [{ name: 'Cellmesh project', extensions: ['cellmesh'] }];
 const VERSION = 3;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const r5 = (v: number) => Math.round(v * 1e5) / 1e5;
 
+function toBase64(buf: ArrayBuffer) {
+  const u = new Uint8Array(buf); let s = '';
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000) as unknown as number[]);
+  return btoa(s);
+}
+function fromBase64(b64: string) {
+  const s = atob(b64), u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return u.buffer;
+}
+
+/** Font files the project uses: text objects' loaded fonts, and the vertex-number font. */
+function embeddedFonts() {
+  const fonts: { family: string; file: string; data: string }[] = [];
+  for (const o of S.objects) {
+    if (o.kind !== 'text' || fonts.some((f) => f.family === o.look.tFont)) continue;
+    const f = textFontFile(o.look.tFont);
+    if (f) fonts.push({ family: o.look.tFont, file: f.file, data: toBase64(f.buf) });
+  }
+  const label = labelFont.loaded && labelFont.buf ? { file: labelFont.file, data: toBase64(labelFont.buf) } : null;
+  return { fonts, label };
+}
+
+/** Register the fonts carried by a project. Returns how saved family names map to the ones in use now. */
+async function restoreFonts(data: any) {
+  const map: Record<string, string> = {};
+  for (const f of Array.isArray(data.fonts) ? data.fonts : []) {
+    try { map[f.family] = await loadTextFont(fromBase64(f.data), f.file || f.family); } catch { /* broken font: text falls back to Inter */ }
+  }
+  if (data.labelFont?.data) { try { await useFontFile(fromBase64(data.labelFont.data), data.labelFont.file || 'Label font'); } catch { /* keep the current label font */ } }
+  return map;
+}
+
 export function serialize() {
   syncObj();
   const doc: Record<string, any> = {}; for (const k of DOC_KEYS) doc[k] = (S.P as any)[k];
+  const { fonts, label } = embeddedFonts();
   return JSON.stringify({
     app: 'cellmesh', version: VERSION, name: S.name, settings: doc, active: S.objects.findIndex((o) => o.id === S.activeId),
+    fonts, labelFont: label,
     objects: S.objects.map((o) => ({
       name: o.name, kind: o.kind, visible: o.visible, settings: o.look,
       groups: o.groups, activeGroup: o.activeGroup,
@@ -45,6 +82,8 @@ export async function deserialize(text: string, path: string | null, fileName: s
   try { data = JSON.parse(text); } catch { throw new Error('This file is not a Cellmesh project.'); }
   if (!data || data.app !== 'cellmesh') throw new Error('This file is not a Cellmesh project.');
   if ((data.version || 1) < 2) throw new Error('This project was made with the earlier full-canvas version of Cellmesh and can’t be opened by the painting version.');
+  // fonts first, so nothing below runs half-loaded
+  const fontMap = await restoreFonts(data);
   const P: any = S.P, defs: any = clone(DEFAULTS);
   Object.assign(P, defs);
   for (const k of DOC_KEYS) if (data.settings && k in data.settings) P[k] = data.settings[k];
@@ -53,6 +92,7 @@ export async function deserialize(text: string, path: string | null, fileName: s
   for (const d of objs) {
     const look: Record<string, any> = {};
     for (const k of OBJ_KEYS) if (d.settings && k in d.settings) look[k] = d.settings[k];
+    if (typeof look.tFont === 'string' && fontMap[look.tFont]) look.tFont = fontMap[look.tFont];
     const kind = d.kind === '3d' || d.kind === 'text' || d.kind === 'img' ? d.kind : '2d';
     const o: Obj = makeObject(kind, d.name, look);
     o.visible = d.visible !== false;

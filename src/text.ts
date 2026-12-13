@@ -10,7 +10,7 @@ import { S, Obj, Pt, withObject, BUILD, inval, TEXT_KEYS } from './state';
 
 const P: any = S.P;
 
-/** Built-in choices. Fonts loaded from a file are added to this list for the session (and remembered). */
+/** Built-in choices. Fonts loaded from a file are added to this list for the session, and saved inside project files that use them. */
 export const TEXT_FONTS: [string, string][] = [
   ['Inter Variable', 'Inter (built in)'],
   ['Arial', 'Arial'],
@@ -253,15 +253,29 @@ export async function prepareTextObjects(done: () => void) {
 
 /* ---------- fonts from files ---------- */
 let nextFace = 1;
-/** Register a font file for text objects. Returns the family name to use. */
+/** Font files loaded this session, by family name, so projects can carry them inside the .cellmesh file. */
+const fontFiles = new Map<string, { file: string; buf: ArrayBuffer; sig: string }>();
+/** Cheap fingerprint of a font file (FNV-1a over the bytes, plus the length), to spot the same font loaded twice. */
+function fingerprint(buf: ArrayBuffer) {
+  const u = new Uint8Array(buf); let h = 0x811c9dc5;
+  for (let i = 0; i < u.length; i++) { h ^= u[i]; h = Math.imul(h, 0x01000193); }
+  return `${u.length}:${(h >>> 0).toString(16)}`;
+}
+/** Register a font file for text objects. Returns the family name to use (the existing one if this font is already loaded). */
 export async function loadTextFont(buf: ArrayBuffer, fileName: string) {
+  const sig = fingerprint(buf);
+  for (const [family, f] of fontFiles) if (f.sig === sig) return family;
+  const keep = buf.slice(0);
   const name = fileName.replace(/\.[^.]+$/, '');
   const family = `CellmeshText${nextFace++}-${name.replace(/[^\w-]+/g, '')}`;
   const face = new FontFace(family, buf, { weight: '1 1000' });
   await face.load();
   document.fonts.add(face);
   TEXT_FONTS.push([family, name]);
+  fontFiles.set(family, { file: fileName, buf: keep, sig });
   return family;
 }
+/** The file behind a loaded text font family (null for built-in and system fonts). */
+export const textFontFile = (family: string) => fontFiles.get(family) || null;
 /** Label for a font family (custom families show their file name). */
 export const fontLabel = (f: string) => TEXT_FONTS.find((x) => x[0] === f)?.[1] || f;
