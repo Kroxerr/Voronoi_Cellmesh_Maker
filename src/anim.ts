@@ -1,7 +1,8 @@
 // Animation. Entering Animate freezes each object's designed mesh: connections, faces, circle sizes, markers.
 // Every mode loops seamlessly over P.aLoop seconds:
 //   signal  pulses travel along the lines from start points; joints and lines light up as they pass
-//   build   lines draw themselves in from the start points, joints pop in, hold, then everything retracts
+//   build   joints arrive one by one from the start points with spring physics: each one tugs the lines
+//           around it so the structure wobbles and settles (see buildanim.ts); or the classic trim-path draw-in
 //   flow    highlights slide along edge loops (the rows a 3D artist would see in a quad mesh)
 //   step    joints jump to new spots on a beat with snappy easing, then hold
 //   push    balls travel along a path and part the mesh: points are shoved aside (circles collide instead of
@@ -10,6 +11,7 @@
 // Per-object data lives in S.AD (swapped with the object); AN holds the shared clock.
 import { S, LOOK, inval, is3D } from './state';
 import { getModel, makeView, project, pick, raycast, View } from './core/space';
+import { physicsBuild, curveY } from './buildanim';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -470,10 +472,14 @@ export function poseAt(t: number) {
     for (let i = 0; i < n; i++) e[i] = shape(frac(phase - a[i] * S2));
     for (let k = 0; k < m; k++) ee[k] = shape(frac(phase - ((a[g.edges[2 * k]] + a[g.edges[2 * k + 1]]) / 2) * S2));
     AD.e = e; AD.ee = ee;
+  } else if (mode === 'build' && P.aArrive !== 'draw') {
+    const a = arrival();
+    physicsBuild(t, loop / cyc, a, AD.cache.aKey);
   } else if (mode === 'build') {
+    // classic: lines draw themselves in like a trim path; the speed curve sets the pace
     const a = arrival(), H = clamp01(P.aHold) * 0.9, A = (1 - H) / 2, L = Math.min(0.9, Math.max(0.02, P.aEdgeDur));
     const psi = frac(phase), drawing = psi < A, holding = psi >= A && psi < A + H;
-    const p = drawing ? psi / A : 1, q = drawing || holding ? 0 : (psi - A - H) / A;
+    const p = drawing ? curveY(psi / A) : 1, q = drawing || holding ? 0 : curveY((psi - A - H) / A);
     const pop = new Float32Array(n), draw = new Float32Array(m * 2);
     for (let i = 0; i < n; i++) {
       const s = a[i] * (1 - L);

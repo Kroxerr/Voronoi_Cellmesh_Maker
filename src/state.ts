@@ -49,7 +49,7 @@ export const DEFAULTS = {
   aMode: 'signal', aLoop: 6, aCycles: 1, aSeed: 1, aFps: 30,
   aHi: '#ff4d2e', aDim: 0.55, aGlow: 0.8, aBump: 0.6,                  // highlight look (signal, flow)
   aSources: 2, aWidth: 0.22, aSpread: 1,                               // signal
-  aHold: 0.3, aEdgeDur: 0.15,                                          // build
+  aHold: 0.3, aEdgeDur: 0.15, aArrive: 'grow', aTug: 0.6, aBounce: 0.5, aSnapHz: 2.2, aCurve: [0.6, 0, 0.4, 1] as number[], // build
   aDensity: 0.4, aTail: 6,                                             // edge flow
   aBeats: 4, aShare: 0.5, aSnap: 0.35, aOvershoot: true,               // step
   aPath: [] as number[][], aAngle: 0, aBallR: 120, aBalls: 1, aTravel: 0.45, aBack: 0.3, aBreak: 1.6, aCollide: true, aGap: 2, // push
