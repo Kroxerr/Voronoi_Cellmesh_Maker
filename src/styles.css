@@ -311,3 +311,8 @@ body.sampling, body.sampling * { cursor: crosshair !important; }
 .ptip { position: fixed; z-index: 70; max-width: 260px; padding: 8px 10px; border-radius: 8px; background: #1e1e1e; color: #fff; font-size: 11.5px; line-height: 1.45; box-shadow: 0 6px 20px rgba(0,0,0,.18); opacity: 0; transform: translateX(4px); transition: opacity .12s, transform .12s; pointer-events: none; }
 .ptip.on { opacity: 1; transform: none; }
 .ptip .more { margin-top: 4px; color: rgba(255,255,255,.6); }
+
+/* text objects */
+.text-inp { width: 100%; min-height: 44px; font-size: 13px; }
+.btns.three .btn { flex: 1 1 0; justify-content: center; padding: 0 6px; }
+.text-edit { position: absolute; z-index: 6; padding: 7px 10px; border: 1px solid var(--accent); border-radius: 6px; background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.12); font-size: 14px; line-height: 18px; resize: none; outline: none; color: var(--fg); }

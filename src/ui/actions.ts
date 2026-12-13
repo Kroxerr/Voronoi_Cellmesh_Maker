@@ -20,4 +20,8 @@ export const A: {
   importOBJ: () => void;
   snapShape: () => void;
   refreshAnim: () => void;
+  textRegen: () => void;
+  addText: (x?: number, y?: number) => void;
+  convertText: () => void;
+  editText: () => void;
 } = {} as any;

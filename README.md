@@ -27,7 +27,8 @@ Run the **Build Windows app (optional)** workflow from the Actions tab; the inst
 - Markers on vertices: painted with the marker brush or scattered at random, as squares, circles, other shapes or a custom SVG, filled or outlined, with optional vertex numbers in a font you load (kept in your browser only, never uploaded)
 - Lines and filled faces, with corner rounding and gaps on faces
 - Looks: Wire, Network, Nodes, Packed, Cells, Ink (they change the style and keep your colours)
-- **Objects**: a document holds 2D meshes and 3D shapes stacked like layers. Each object has its own points, colours, look and motion; hide, rename, reorder (drag), duplicate or delete them
+- **Text**: the Text tool (T) writes text that becomes the mesh as you type. Click the canvas to start a text box, click text to edit it, drag it to move it. Points run along the letter outlines (corners first, so letters stay crisp) and fill the insides; lines that would jump between letters or into counters are cut. Font (built-in Inter, system fonts or your own file), weight, italic, size, line height, letter spacing and alignment; outline/inside spacing, inset and seed for the points. Paint extra points on a text object as usual, or **Convert to mesh** to art-direct every point
+- **Objects**: a document holds 2D meshes, text and 3D shapes stacked like layers. Each object has its own points, colours, look and motion; hide, rename, reorder (drag), duplicate or delete them
 - **3D shapes**: sphere, cube, torus, icosahedron, cylinder or an imported OBJ. Paint, erase, push and mark points on the surface and the mesh wraps around it (tri/quad/pentagon faces, measured on the surface). Orbit tool (O) to turn it, Shift+drag to move, Alt+scroll to resize; tilt, turn, roll, perspective and size in the panel. **Fill surface** covers the whole model. A flat-shaded model shows while editing as a guide and never exports. Lines, circles and faces hidden behind the model follow **Culled opacity** (0 hides them)
 - **Animate** mode freezes each object's design and loops seamlessly. Motions: **Signal** (pulses travel along the lines and light them up), **Build** (lines draw in from start points, hold, retract), **Edge flow** (highlights slide along edge loops), **Step** (joints jump on a beat with snappy easing) and **Drift** (the original organic motion). Pins are start points for Signal and Build and hold points still for Step and Drift. Export one loop as WebM video or as PNG frames in a zip (transparent background kept)
 - Custom colour picker with Hex/RGB/HSB, document and recent colours, and an eyedropper (click the artwork in Firefox)
@@ -54,6 +55,7 @@ Code layout:
 | `src/state.ts` | Document state, objects (loaded one at a time into the live fields), undo |
 | `src/core/graph.ts` | Local mesh from points: reach filter, sliver cut, quad/pentagon merging, bridges, relax; surface triangulation for 3D |
 | `src/core/space.ts` | 3D shapes, OBJ import, view transform, ray picking, depth buffer for culling |
+| `src/text.ts` | Text objects: glyph mask, outline and inside points, cutting lines between letters, text fonts |
 | `src/brush.ts` | Even-spacing point painting (scatter and line), eraser, push, markers; the same on 3D surfaces |
 | `src/engine.ts` | Build → view (3D) → look pipeline: circle sizes and colours, faces, lines, culled parts |
 | `src/geom.ts` | Face insets and rounded corners |

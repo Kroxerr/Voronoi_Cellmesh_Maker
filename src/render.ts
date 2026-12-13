@@ -4,6 +4,7 @@ import { drawMarkers } from './markers';
 import { objModel } from './engine';
 import { makeView, project } from './core/space';
 import { AN, pushGuide } from './anim';
+import { textBounds } from './text';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -101,6 +102,7 @@ export function paintViewport(ctx: CanvasRenderingContext2D) {
   if (P.transparent) { const c = 24; ctx.fillStyle = '#f0f0f0'; for (let y = 0; y < P.H; y += c) for (let x = ((y / c) & 1) * c; x < P.W; x += 2 * c) ctx.fillRect(x, y, Math.min(c, P.W - x), Math.min(c, P.H - y)); }
   S.viewportDraw = true; renderAll(ctx); S.viewportDraw = false;
   overlay(ctx);
+  if (S.mode === 'design') textOverlay(ctx);
   ctx.lineWidth = 1 / cam.s; ctx.strokeStyle = 'rgba(0,0,0,.1)'; ctx.strokeRect(0, 0, P.W, P.H);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const drag = S.drag;
@@ -117,6 +119,21 @@ export function paintViewport(ctx: CanvasRenderingContext2D) {
     ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 3; ctx.stroke();
     ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.beginPath(); ctx.arc(sx, sy, 1.5, 0, TAU); ctx.fillStyle = col; ctx.fill();
+  }
+}
+
+/** Text objects: their boxes while the Text tool is on (the active one solid). */
+function textOverlay(g: CanvasRenderingContext2D) {
+  const k = 1 / S.cam.s, on = S.tool === 'text';
+  if (!on) return;
+  for (const o of S.objects) {
+    if (o.kind !== 'text' || !o.visible) continue;
+    const act = o === S.obj;
+    const b = textBounds(o), pad = 6 * k;
+    g.save(); g.lineWidth = (act && on ? 1.5 : 1) * k; g.strokeStyle = act ? UI.accent : 'rgba(13,153,255,.5)';
+    if (!(act && on)) g.setLineDash([4 * k, 4 * k]);
+    g.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
+    g.restore();
   }
 }
 

@@ -11,7 +11,9 @@ export const PAINT = 1, LOOK = 2, BUILD = 3;
 /** A painted point: position, colour group, and a random seed `r` used for size variation. */
 export interface Pt { x: number; y: number; id: number; g: number; r: number; m?: number; pin?: number;
   /** 3D objects: position on the model (model space, unit size) and the surface normal there */
-  z?: number; nx?: number; ny?: number; nz?: number }
+  z?: number; nx?: number; ny?: number; nz?: number;
+  /** Text objects: 1 for points generated from the text (replaced when the text changes) */
+  t?: number }
 export interface Group { id: number; name: string; color: string; visible: boolean }
 
 export const GROUP_COLORS = ['#1f45e6', '#e83c9e', '#0f7a33', '#ef4a5c', '#8a6414', '#ff5a1f', '#00a3c4', '#7b3fe4', '#1e1e1e', '#ffffff'];
@@ -50,6 +52,9 @@ export const DEFAULTS = {
   // gradient used by the gradient colour modes
   grad: [{ p: 0, c: '#1f45e6' }, { p: 0.5, c: '#e83c9e' }, { p: 1, c: '#ff5a1f' }],
   steps: 0, gradSrc: 'x',
+  // text objects: the text, its type settings, where it sits, and how points fill the letters
+  txt: 'Type', tFont: 'Inter Variable', tWeight: 800, tItalic: false, tSize: 360, tLead: 1, tTrack: 0, tAlign: 'center',
+  tX: 960, tY: 540, tFill: 'both', tSpacing: 26, tEdge: 16, tInset: 0, tVar: 0.3, tSeed: 1, tClip: true, tGroup: 1,
   // overlays / misc
   showHandles: false, exportScale: 2,
 };
@@ -62,7 +67,7 @@ export const newGroups = (): Group[] => [{ id: 1, name: 'Blue', color: GROUP_COL
 export const DOC_KEYS = ['W', 'H', 'bg', 'transparent', 'bMode', 'bSize', 'bSpacing', 'bVar', 'bPressure', 'eraseSize', 'eraseStrength', 'pushSize', 'pushStrength', 'markSize', 'aLoop', 'aFps', 'exportScale', 'showHandles'];
 export const OBJ_KEYS = Object.keys(DEFAULTS).filter((k) => !DOC_KEYS.includes(k));
 
-export type Kind = '2d' | '3d';
+export type Kind = '2d' | '3d' | 'text';
 export interface Obj {
   id: number; name: string; kind: Kind; visible: boolean;
   look: Record<string, any>;           // this object's per-object settings (live in S.P while loaded)
@@ -70,6 +75,10 @@ export interface Obj {
   custom: { name: string; v: number[]; f: number[] } | null; // imported OBJ model (3D)
   // caches, rebuilt as needed
   G: any; L: any; dirty: number; stats: any; AD: any; model: any;
+  /** Text objects: the position the generated points were made at (moving the text shifts them by the difference) */
+  tAt?: number[];
+  /** Text objects: the text settings the current points were made from (what undo restores with them) */
+  tDone?: Record<string, any>;
 }
 const newStats = () => ({ points: 0, faces: 0, counts: [0, 0, 0], edges: 0, islands: 0, ms: 0 });
 
@@ -155,17 +164,19 @@ export function setActive(id: number) {
   if (!o.G) S.dirty = Math.max(S.dirty, BUILD);
   emit();
 }
-const OBJ_NAMES: Record<Kind, string> = { '2d': 'Mesh', '3d': 'Shape' };
+const OBJ_NAMES: Record<Kind, string> = { '2d': 'Mesh', '3d': 'Shape', text: 'Text' };
 /** A new object with default look settings. Not added to the document. */
 export function makeObject(kind: Kind, name?: string, look: Record<string, any> = {}): Obj {
   const d: any = clone(DEFAULTS), P = S.P, lk: Record<string, any> = {};
   for (const k of OBJ_KEYS) lk[k] = d[k];
   // 3D shapes start as a wireframe with small joints, which reads best wrapped round a form
   if (kind === '3d') Object.assign(lk, { oX: P.W / 2, oY: P.H / 2, oSize: Math.round(Math.min(P.W, P.H) * 0.62), cSizeMode: 'fixed', cSize: 3.5, cColorMode: 'solid', cOrder: 'above', lWidth: 1.2 });
+  // text starts in the middle of the canvas, sized to it, with spacing to suit the size
+  if (kind === 'text') Object.assign(lk, { tX: P.W / 2, tY: P.H / 2, tSize: Math.round(Math.min(P.W, P.H) / 3), tSpacing: Math.max(4, Math.round(Math.min(P.W, P.H) / 66)), tEdge: Math.max(3, Math.round(Math.min(P.W, P.H) / 90)), cSizeMode: 'fixed', cSize: 3, cColorMode: 'solid', cOrder: 'above' });
   Object.assign(lk, look);
   const id = S.nextObjId++;
   const n = S.objects.filter((o) => o.kind === kind).length + 1;
-  return { id, name: name || `${OBJ_NAMES[kind]} ${n}`, kind, visible: true, look: lk, points: [], groups: newGroups(), activeGroup: 1, markShape: null, custom: null, G: null, L: null, dirty: BUILD, stats: newStats(), AD: {}, model: null };
+  return { id, name: name || `${OBJ_NAMES[kind]} ${n}`, kind, visible: true, look: lk, points: [], groups: newGroups(), activeGroup: 1, markShape: null, custom: null, G: null, L: null, dirty: BUILD, stats: newStats(), AD: {}, model: null, tAt: kind === 'text' ? [lk.tX, lk.tY] : undefined };
 }
 /** Add an object above the active one and make it active. */
 export function addObject(o: Obj) {
@@ -175,17 +186,19 @@ export function addObject(o: Obj) {
   setActive(o.id);
 }
 
-/* ---------- undo: points, colour groups and the object list ---------- */
+/* ---------- undo: points, colour groups, text settings and the object list ---------- */
+export const TEXT_KEYS = Object.keys(DEFAULTS).filter((k) => k === 'txt' || (/^t[A-Z]/.test(k) && k !== 'tClip'));
 const snap = () => {
   syncObj();
-  return { active: S.activeId, list: S.objects.map((o) => ({ o, points: o.points.map((p) => ({ ...p })), groups: o.groups.map((g) => ({ ...g })), ag: o.activeGroup })) };
+  return { active: S.activeId, list: S.objects.map((o) => ({ o, points: o.points.map((p) => ({ ...p })), groups: o.groups.map((g) => ({ ...g })), ag: o.activeGroup, kind: o.kind,
+    text: o.kind === 'text' ? { ...(o.tDone || Object.fromEntries(TEXT_KEYS.map((k) => [k, o.look[k]]))) } : null })) };
 };
 export function snapshot() { S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo.length = 0; }
 export function restore(from: any[], to: any[]) {
   if (!from.length) return;
   to.push(snap());
   const s = from.pop();
-  S.objects = s.list.map((e: any) => { e.o.points = e.points; e.o.groups = e.groups; e.o.activeGroup = e.ag; e.o.dirty = BUILD; return e.o; });
+  S.objects = s.list.map((e: any) => { e.o.points = e.points; e.o.groups = e.groups; e.o.activeGroup = e.ag; e.o.dirty = BUILD; e.o.kind = e.kind; if (e.text) { Object.assign(e.o.look, e.text); e.o.tAt = [e.text.tX, e.text.tY]; e.o.tDone = { ...e.text }; } return e.o; });
   const o = S.objects.find((x) => x.id === s.active) || S.objects[0];
   S.activeId = o.id; load(o);
   for (const id of [...S.sel]) if (!S.points.some((p) => p.id === id)) S.sel.delete(id);

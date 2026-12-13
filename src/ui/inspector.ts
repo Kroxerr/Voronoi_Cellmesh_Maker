@@ -10,6 +10,7 @@ import { gradientEditor } from './gradient';
 import { labelFont, useFontFile, forgetFont, parseSvg } from '../markers';
 import { pickFile } from '../platform';
 import { A } from './actions';
+import { TEXT_FONTS, fontLabel, loadTextFont, regenText, moveLoaded } from '../text';
 import { colorInput } from './colorpicker';
 
 const P: any = S.P;
@@ -188,6 +189,30 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
     { t: 'check', k: 'm3Show', label: 'Show model while editing', dirty: PT, title: 'The model is only a painting guide. It never exports.' },
     { t: 'range', k: 'm3Alpha', label: 'Model opacity', min: 0.05, max: 1, step: 0.01, pct: true, dirty: PT, show: () => P.m3Show },
   ] },
+  { id: 'text', title: 'Text', kind: 'text', items: [
+    { t: 'textarea' },
+    { t: 'textfont' },
+    { t: 'range', k: 'tWeight', label: 'Weight', min: 100, max: 1000, step: 10, after: textRegen, title: 'Font weight. Inter and variable fonts take any value; other fonts use their nearest weight.' },
+    { t: 'check', k: 'tItalic', label: 'Italic', after: textRegen },
+    { t: 'range', k: 'tSize', label: 'Size', min: 8, max: 3000, step: 1, after: textRegen, title: 'Font size in px.' },
+    { t: 'range', k: 'tLead', label: 'Line height', min: 0.5, max: 2.5, step: 0.01, unit: '×', after: textRegen, title: 'Distance between lines, as a multiple of the font size.' },
+    { t: 'range', k: 'tTrack', label: 'Letter spacing', min: -0.2, max: 0.8, step: 0.005, pct: true, after: textRegen, title: 'Extra space between letters, as a share of the font size. Wider spacing keeps letters’ meshes apart.' },
+    { t: 'seg', k: 'tAlign', opts: [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], after: textRegen },
+    { t: 'range', k: 'tX', label: 'X', min: -2000, max: 8000, step: 1, after: textMove, title: 'Centre of the text block. Drag the text with the Text tool (T) to move it.' },
+    { t: 'range', k: 'tY', label: 'Y', min: -2000, max: 8000, step: 1, after: textMove },
+    { t: 'tgroup' },
+  ] },
+  { id: 'textpts', title: 'Text points', kind: 'text', items: [
+    { t: 'seg', k: 'tFill', opts: [['both', 'Outline + inside'], ['edge', 'Outline'], ['inside', 'Inside']], after: textRegen },
+    { t: 'range', k: 'tEdge', label: 'Outline spacing', min: 2, max: 300, step: 1, after: textRegen, show: () => P.tFill !== 'inside', title: 'Distance between points along the letter outlines. Smaller keeps the letterforms crisper.' },
+    { t: 'range', k: 'tSpacing', label: 'Inside spacing', min: 3, max: 300, step: 1, after: textRegen, show: () => P.tFill !== 'edge', title: 'Distance between points inside the letters.' },
+    { t: 'range', k: 'tInset', label: 'Inset', min: 0, max: 120, step: 0.5, after: textRegen, title: 'Moves the outline points this far inside the letters, so circles and rounded faces stay within the letterforms.' },
+    { t: 'range', k: 'tVar', label: 'Variation', min: 0, max: 1, step: 0.01, pct: true, after: textRegen, title: 'Uneven spacing between points.' },
+    { t: 'range', k: 'tSeed', label: 'Seed', min: 1, max: 999, step: 1, after: textRegen, title: 'A different random spread of the same points.' },
+    { t: 'check', k: 'tClip', label: 'Cut lines between letters', dirty: B, title: 'Drops mesh lines that leave the letters, so neighbouring letters and counters (the holes in o, a, e…) stay open.' },
+    { t: 'buttons', items: [['Text tool', () => A.setTool('text')], ['Convert to mesh', () => A.convertText()]] },
+    { t: 'note', html: 'The mesh follows the text as you type. You can still paint, erase and push points here: painted points stay when the text changes, but moved or erased letter points come back. <b>Convert to mesh</b> turns it into a normal 2D mesh to art-direct freely.' },
+  ] },
   { id: 'groups', title: 'Colours', items: [{ t: 'groups' }] },
   { id: 'brush', title: 'Brushes', items: [
     { t: 'seg', k: 'bMode', opts: [['scatter', 'Scatter'], ['line', 'Line']], after: () => A.refreshHint() },
@@ -349,6 +374,45 @@ function fontCtl() {
     h('p', { class: 'hint' }, 'The font stays in this browser only and is never uploaded. SVG exports name the font, so install it to see it in Illustrator or Figma.'));
 }
 
+/* ---------- text objects ---------- */
+let lastTextSnap = 0, lastTextObj: any = null;
+/** One undo step per burst of text edits. */
+function textSnap() { const now = Date.now(); if (now - lastTextSnap > 900 || lastTextObj !== S.obj) snapshot(); lastTextSnap = now; lastTextObj = S.obj; }
+function textRegen() { if (S.obj.kind !== 'text') return; textSnap(); touch(); void regenText(S.obj, () => emit()); }
+function textMove() { if (S.obj.kind !== 'text') return; textSnap(); touch(); moveLoaded(); }
+A.textRegen = textRegen;
+function textareaCtl() {
+  const ta = h('textarea', { class: 'inp text-inp', rows: 2, spellcheck: 'false', 'aria-label': 'Text', placeholder: 'Type here' }) as HTMLTextAreaElement;
+  ta.oninput = () => { P.txt = ta.value; textRegen(); };
+  binds.push(() => { if (document.activeElement !== ta) ta.value = P.txt; });
+  return h('div', { class: 'groups-wrap' }, ta);
+}
+function textFontCtl() {
+  const sl = h('select', { class: 'inp', id: 'c-text-font' }) as HTMLSelectElement;
+  const fill = () => { sl.innerHTML = ''; for (const [v, l] of TEXT_FONTS) sl.append(h('option', { value: v }, l)); if (!TEXT_FONTS.some((f) => f[0] === P.tFont)) sl.append(h('option', { value: P.tFont }, fontLabel(P.tFont) + ' (not loaded)')); sl.append(h('option', { value: '__load' }, 'Load font file…')); sl.value = P.tFont; };
+  sl.onchange = async () => {
+    if (sl.value !== '__load') { P.tFont = sl.value; textRegen(); return; }
+    sl.value = P.tFont;
+    try {
+      const f = await pickFile([{ name: 'Font', extensions: ['ttf', 'otf', 'woff', 'woff2'] }], 'dataurl');
+      if (!f) return;
+      const buf = await (await fetch(f.dataUrl!)).arrayBuffer();
+      P.tFont = await loadTextFont(buf, f.name); fill(); textRegen(); toast(`Text now uses ${fontLabel(P.tFont)}`);
+    } catch { toast('That file could not be loaded as a font.', true); }
+  };
+  binds.push(fill);
+  return h('div', { class: 'row', 'data-tip': 'Typeface of the text. Load your own font file: it stays in this browser and is never uploaded.' }, h('label', { class: 'lbl', for: 'c-text-font' }, 'Font'), sl);
+}
+function textGroupCtl() {
+  const sl = h('select', { class: 'inp', id: 'c-text-group' }) as HTMLSelectElement;
+  sl.onchange = () => {
+    const g = +sl.value; if (g === P.tGroup) return;
+    snapshot(); P.tGroup = g; if (S.obj.tDone) S.obj.tDone.tGroup = g; for (const p of S.points) if (p.t) p.g = g; inval(BUILD); touch(); emit();
+  };
+  binds.push(() => { sl.innerHTML = ''; for (const g of S.groups) sl.append(h('option', { value: g.id }, g.name)); sl.value = String(S.groups.some((g) => g.id === P.tGroup) ? P.tGroup : S.groups[0]?.id); });
+  return h('div', { class: 'row', 'data-tip': 'Colour group of the letter points. Add colours in Colours below.' }, h('label', { class: 'lbl', for: 'c-text-group' }, 'Colour'), sl);
+}
+
 /* ---------- colour groups ---------- */
 function groupsCtl() {
   const list = h('div', { class: 'groups', role: 'listbox', 'aria-label': 'Colour groups' });
@@ -389,7 +453,9 @@ function groupsCtl() {
 const OBJ_ICON: Record<string, string> = {
   '2d': '<svg viewBox="0 0 24 24"><path d="M4 6l6-2 6 3 4-1-1 7 1 6-6 1-5-2-5 1 1-7z"/><path d="M10 4l1 8-7-1M11 12l5-5M11 12l3 7M11 12l-5 7"/></svg>',
   '3d': '<svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>',
+  text: '<svg viewBox="0 0 24 24"><path d="M5 6.5V4.5h14v2M12 4.5v15M9 19.5h6"/></svg>',
 };
+const KIND_LABEL: Record<string, string> = { '2d': '2D mesh', '3d': '3D shape', text: 'Text' };
 function objectsCtl() {
   const list = h('div', { class: 'objs', role: 'listbox', 'aria-label': 'Objects' });
   const pick = (o: Obj) => { if (o.id === S.activeId) return; setActive(o.id); A.objectChanged(); };
@@ -408,6 +474,7 @@ function objectsCtl() {
         const i = S.objects.indexOf(o);
         popupMenu(more, [
           { label: 'Duplicate', run: () => duplicate(o) },
+          ...(o.kind === 'text' ? [{ label: 'Convert to mesh', run: () => { if (o.id !== S.activeId) { setActive(o.id); A.objectChanged(); } A.convertText(); } }] : []),
           { label: 'Bring forward', disabled: i >= S.objects.length - 1, run: () => moveObj(o, i + 1) },
           { label: 'Send backward', disabled: i <= 0, run: () => moveObj(o, i - 1) },
           'sep',
@@ -417,7 +484,7 @@ function objectsCtl() {
       const n = o.id === S.activeId ? S.points.length : o.points.length;
       const row = h('div', { class: 'grow-row obj-row' + (o.id === S.activeId ? ' active' : ''), role: 'option', 'aria-selected': String(o.id === S.activeId), tabindex: 0, draggable: 'true', title: 'Drag to reorder',
         onclick: () => pick(o), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(o); } } },
-        h('span', { class: 'kind', html: OBJ_ICON[o.kind], title: o.kind === '3d' ? '3D shape' : '2D mesh' }), name, h('span', { class: 'cnt' }, String(n)), eye, more);
+        h('span', { class: 'kind', html: OBJ_ICON[o.kind], title: KIND_LABEL[o.kind] }), name, h('span', { class: 'cnt' }, String(n)), eye, more);
       row.ondragstart = (e) => { dragId = o.id; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', String(o.id)); };
       row.ondragover = (e) => { if (!dragId) return; e.preventDefault(); row.classList.add('drop'); };
       row.ondragleave = () => row.classList.remove('drop');
@@ -432,7 +499,8 @@ function objectsCtl() {
     ...SHAPES3.map(([k, l]) => ({ label: l, run: () => { snapshot(); addObject(makeObject('3d', l, { shape: k })); touch(); A.objectChanged(); } })),
     'sep', { label: 'Import OBJ…', run: () => { snapshot(); addObject(makeObject('3d', 'Model', { shape: 'custom' })); A.objectChanged(); A.importOBJ(); } },
   ]) }) as HTMLButtonElement;
-  return h('div', { class: 'groups-wrap' }, list, h('div', { class: 'btns' }, add2, add3), h('p', { class: 'hint' }, 'Each object has its own points, colours and look. Top of the list is in front.'));
+  const addT = h('button', { class: 'btn', type: 'button', html: `${icon('plus')}<span>Text</span>`, onclick: () => A.addText() });
+  return h('div', { class: 'groups-wrap' }, list, h('div', { class: 'btns three' }, add2, addT, add3), h('p', { class: 'hint' }, 'Each object has its own points, colours and look. Top of the list is in front.'));
 }
 function moveObj(o: Obj, to: number) {
   snapshot(); syncObj();
@@ -451,6 +519,7 @@ function duplicate(o: Obj) {
   const c = makeObject(o.kind, o.name + ' copy', clone(o.look));
   c.groups = o.groups.map((g) => ({ ...g })); c.activeGroup = o.activeGroup; c.markShape = o.markShape; c.custom = o.custom; c.visible = o.visible;
   c.points = o.points.map((p) => ({ ...p, id: S.nextId++ }));
+  if (o.kind === 'text') c.tAt = o.tAt ? [...o.tAt] : [c.look.tX, c.look.tY];
   setActive(o.id); addObject(c); touch(); A.objectChanged();
 }
 /** After the shape changes, move the points onto the new surface. */
@@ -500,6 +569,9 @@ export function buildInspector(root: HTMLElement) {
       else if (it.t === 'groups') node = groupsCtl();
       else if (it.t === 'objects') node = objectsCtl();
       else if (it.t === 'font') node = fontCtl();
+      else if (it.t === 'textarea') node = textareaCtl();
+      else if (it.t === 'textfont') node = textFontCtl();
+      else if (it.t === 'tgroup') node = textGroupCtl();
       else if (it.t === 'markshape') node = markShapeCtl();
       else if (it.t === 'presets') node = h('div', { class: 'presets-row' }, ...PRESETS.map((p, i) => h('button', { class: 'btn', type: 'button', 'data-tip': p.tip + '. Keeps your colours.', onclick: () => applyPreset(i) }, p.name)));
       else if (it.t === 'buttons') node = h('div', { class: 'btns' }, ...it.items.map(([l, fn, cls]: any[]) => h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: fn }, l)));

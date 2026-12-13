@@ -1,11 +1,12 @@
 // Editor screen: top bar, floating tool bar, painting and point editing, stats, empty state and properties panel.
-import { S, inval, touch, snapshot, undo, redo, emit, onChange, addGroup, groupById, withObject, is3D, BUILD, LOOK, PAINT } from '../state';
+import { S, inval, touch, snapshot, undo, redo, emit, onChange, addGroup, groupById, withObject, is3D, makeObject, addObject, setActive, syncObj, BUILD, LOOK, PAINT } from '../state';
+import { textBounds, regenText, moveLoaded } from '../text';
 import { compute, computeAll, invalAll, objModel } from '../engine';
 import { AN, freeze, thaw } from '../anim';
 import { makeView } from '../core/space';
 import { exportWebM, exportPNGZip, canRecordVideo } from '../animexport';
 import { Delaunay } from 'd3-delaunay';
-import { paintViewport, s2w, renderPNG, UI } from '../render';
+import { paintViewport, s2w, w2s, renderPNG, UI } from '../render';
 import { buildSVG } from '../exporter';
 import { Stroke, eraseAt, paintPath, pushAt, markAt, Stroke3, eraseAt3, pushAt3, markAt3, addPoint3, fillSurface } from '../brush';
 import { saveAs, isDesktop } from '../platform';
@@ -28,10 +29,11 @@ const TOOL_ICONS: Record<string, string> = {
   pin: '<circle cx="12" cy="9" r="4.5"/><path d="M12 13.5V21"/><circle cx="12" cy="9" r="1.2" fill="currentColor"/>',
   path: '<circle cx="17" cy="7" r="3.5"/><path d="M3.5 20c3-1 4.5-4 6-7.5s3.5-4.5 4.5-4.5" stroke-dasharray="2.5 2.5"/>',
   orbit: '<ellipse cx="12" cy="12" rx="8.5" ry="3.6"/><path d="M12 3.5a8.5 8.5 0 010 17"/><path d="M15.6 6.2l1.6 2.3-2.7.4"/>',
+  text: '<path d="M5 7V4.5h14V7M12 4.5v15M9 19.5h6"/>',
   pan: '<path d="M8 12V6a1.5 1.5 0 013 0v5V4.5a1.5 1.5 0 013 0V11V6a1.5 1.5 0 013 0v7a6 6 0 01-6 6h-1a6 6 0 01-5-3l-2.5-4a1.4 1.4 0 012.3-1.6z"/>',
 };
-const TOOLS: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['select', 'Select and move', 'V'], ['add', 'Add single point', 'A'], ['pan', 'Hand', 'H']];
-const TOOLS3: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['orbit', 'Orbit (Shift moves)', 'O'], ['add', 'Add single point', 'A'], ['pan', 'Hand', 'H']];
+const TOOLS: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['select', 'Select and move', 'V'], ['add', 'Add single point', 'A'], ['text', 'Text', 'T'], ['pan', 'Hand', 'H']];
+const TOOLS3: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['orbit', 'Orbit (Shift moves)', 'O'], ['add', 'Add single point', 'A'], ['text', 'Text', 'T'], ['pan', 'Hand', 'H']];
 const ANIM_TOOLS: [string, string, string][] = [['pin', 'Pin points', 'P'], ['path', 'Draw ball path (Push)', 'D'], ['pan', 'Hand', 'H']];
 
 export function mountEditor(root: HTMLElement, files: FileOps) {
@@ -169,6 +171,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       (hint.querySelector('#hb-m') as HTMLInputElement).oninput = (e) => { P.markSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
     } else if (t === 'select') hint.innerHTML = '<span><b>Click</b> a point · <b>Shift</b> adds · <b>Drag</b> empty space for a marquee · <b>Drag</b> a selected point to move · <b>Del</b> removes</span>';
     else if (t === 'add') hint.innerHTML = `${chip}<span><b>Click</b> to place a point, keep holding to position it</span>`;
+    else if (t === 'text') hint.innerHTML = '<span><b>Click</b> the canvas to write new text · <b>Click</b> text to edit it · <b>Drag</b> text to move it · the mesh grows as you type</span>';
     else if (t === 'orbit') hint.innerHTML = '<span><b>Drag</b> to turn the shape · <b>Shift</b>+drag moves it · <b>Alt</b>+scroll resizes it · <b>Ctrl</b>+right-drag turns it with any tool</span>';
     else if (t === 'path') hint.innerHTML = '<span><b>Drag</b> to draw the path the balls follow (Push motion) · <b>Straight path</b> in the panel resets it</span>';
     else if (t === 'pin') hint.innerHTML = `<span><b>Click</b> a point to pin it in place · <b>Drag</b> across points to pin several · <b>Alt</b> unpins · <b>K</b> plays and pauses</span>`;
@@ -203,6 +206,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (t === 'path') { S.drag = { kind: 'path', pts: [[wx, wy]] }; if (P.aMode !== 'push') { P.aMode = 'push'; syncInspector(); A.refreshAnim(); } return; }
     if (t === 'pin') { snapshot(); const on = e.altKey ? false : null; const n = pinAt(wx, wy, on, 12 / S.cam.s); S.drag = { kind: 'pin', on: e.altKey ? false : true, moved: false }; if (n) { inval(LOOK); touch(); updateAnimPanel(); } else S.undo.pop(); return; }
     if (S.mode === 'animate') return;
+    if (t === 'text') { e.preventDefault(); textDown(wx, wy); return; }
     if (is3D()) { down3(t, e, wx, wy); return; }
     if ((t === 'brush' && e.altKey) || t === 'erase') {
       snapshot(); const only = e.shiftKey ? S.activeGroup : undefined, tested = new Set<number>();
@@ -227,8 +231,13 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     const [sx, sy] = evPos(e), [wx, wy] = s2w(sx, sy), drag = S.drag;
     S.hover = [wx, wy];
     if (['brush', 'erase', 'push', 'mark'].includes(S.tool)) inval(PAINT, false);
-    if (!drag) { cv.style.cursor = S.spaceDown || S.tool === 'pan' || S.tool === 'orbit' ? 'grab' : S.tool === 'select' && hit(wx, wy) ? 'move' : S.tool === 'add' ? 'crosshair' : ['brush', 'erase', 'push', 'mark'].includes(S.tool) ? 'none' : 'default'; return; }
+    if (!drag) { cv.style.cursor = S.spaceDown || S.tool === 'pan' || S.tool === 'orbit' ? 'grab' : S.tool === 'text' && S.mode === 'design' ? (textAt(wx, wy) ? 'move' : 'text') : S.tool === 'select' && hit(wx, wy) ? 'move' : S.tool === 'add' ? 'crosshair' : ['brush', 'erase', 'push', 'mark'].includes(S.tool) ? 'none' : 'default'; return; }
     if (drag.kind === 'pan') { S.cam.x = drag.cx + sx - drag.sx; S.cam.y = drag.cy + sy - drag.sy; inval(PAINT, false); }
+    else if (drag.kind === 'textmove') {
+      if (!drag.moved && Math.hypot(wx - drag.x0, wy - drag.y0) * S.cam.s < 4) return;
+      if (!drag.moved) { snapshot(); drag.moved = true; closeTextEdit(); }
+      P.tX = Math.round(drag.tx + wx - drag.x0); P.tY = Math.round(drag.ty + wy - drag.y0); moveLoaded(); touch(); syncInspector();
+    }
     else if (drag.kind.endsWith('3')) move3(drag, e, wx, wy);
     else if (drag.kind === 'path') { const l = drag.pts[drag.pts.length - 1]; if (Math.hypot(wx - l[0], wy - l[1]) > 10 / S.cam.s) { drag.pts.push([wx, wy]); inval(PAINT, false); } }
     else if (drag.kind === 'pin') { if (pinAt(wx, wy, drag.on, 14 / S.cam.s)) { inval(LOOK); touch(); updateAnimPanel(); } }
@@ -263,6 +272,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       P.aPath = p.map((q: number[]) => [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10]); touch(); syncInspector(); invalAll(LOOK);
     }
     if (drag && drag.pending) inval(BUILD);
+    if (drag && drag.kind === 'textmove' && !drag.moved) { S.drag = null; openTextEdit(false); }
     if (drag && drag.kind === 'pan') cv.style.cursor = S.tool === 'pan' || S.spaceDown ? 'grab' : 'default';
     S.drag = null; updateChrome(); emit();
   };
@@ -318,6 +328,74 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     else if (drag.kind === 'mark3') { if (markAt3(V, Z, wx, wy, P.markSize / 2, drag.on)) inval(LOOK); }
   }
 
+  /* ---------- text objects ---------- */
+  /** The front-most visible text object under a canvas position. */
+  function textAt(wx: number, wy: number) {
+    const pad = 8 / S.cam.s;
+    for (const o of [...S.objects].reverse()) {
+      if (o.kind !== 'text' || !o.visible) continue;
+      const b = textBounds(o);
+      if (wx >= b.x - pad && wx <= b.x + b.w + pad && wy >= b.y - pad && wy <= b.y + b.h + pad) return o;
+    }
+    return null;
+  }
+  function textDown(wx: number, wy: number) {
+    const o = textAt(wx, wy);
+    if (!o) { closeTextEdit(); A.addText(wx, wy); return; }
+    if (o.id !== S.activeId) { closeTextEdit(); setActive(o.id); A.objectChanged(); }
+    S.drag = { kind: 'textmove', x0: wx, y0: wy, tx: P.tX, ty: P.tY, moved: false };
+  }
+  // the on-canvas text box: typing updates the text (and its mesh) live
+  let textEd: { ta: HTMLTextAreaElement; obj: any; created: boolean } | null = null;
+  function placeTextEdit() {
+    if (!textEd) return;
+    if (textEd.obj !== S.obj || S.mode !== 'design') { closeTextEdit(); return; }
+    const b = textBounds(), [sx, sy] = w2s(b.x, b.y + b.h);
+    const ta = textEd.ta, w = Math.max(160, Math.min(420, b.w * S.cam.s));
+    ta.style.left = Math.max(8, Math.min(S.view.w - w - 8, sx)) + 'px';
+    ta.style.top = Math.max(8, Math.min(S.view.h - ta.offsetHeight - 8, sy + 10)) + 'px';
+    ta.style.width = w + 'px';
+  }
+  function openTextEdit(created: boolean) {
+    if (S.obj.kind !== 'text') return;
+    closeTextEdit();
+    const ta = h('textarea', { class: 'text-edit', rows: 1, spellcheck: 'false', 'aria-label': 'Text', placeholder: 'Type here' }) as HTMLTextAreaElement;
+    ta.value = P.txt;
+    const fitRows = () => { ta.rows = Math.min(8, Math.max(1, ta.value.split('\n').length)); };
+    fitRows();
+    ta.oninput = () => { P.txt = ta.value; fitRows(); A.textRegen(); };
+    ta.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); closeTextEdit(); } };
+    ta.onblur = () => setTimeout(() => { if (textEd && textEd.ta === ta && document.activeElement !== ta) closeTextEdit(); }, 0);
+    viewport.append(ta);
+    textEd = { ta, obj: S.obj, created };
+    placeTextEdit();
+    ta.focus(); ta.select();
+  }
+  function closeTextEdit() {
+    if (!textEd) return;
+    const { ta, obj, created } = textEd; textEd = null; ta.remove();
+    // a new text box left empty is removed again
+    if (created && obj === S.obj && !String(P.txt).trim() && S.objects.length > 1 && S.objects.includes(obj)) {
+      syncObj(); const i = S.objects.indexOf(obj); S.objects.splice(i, 1); setActive(S.objects[Math.max(0, i - 1)].id); A.objectChanged();
+    }
+    syncInspector();
+  }
+  A.editText = () => openTextEdit(false);
+  A.addText = (x?: number, y?: number) => {
+    snapshot();
+    const o = makeObject('text', undefined, x != null && y != null ? { tX: Math.round(x), tY: Math.round(y) } : {});
+    addObject(o); touch(); A.objectChanged();
+    if (S.tool !== 'text') setTool('text');
+    void regenText(o, () => { emit(); placeTextEdit(); });
+    setTimeout(() => openTextEdit(true), 0);
+  };
+  A.convertText = () => {
+    if (S.obj.kind !== 'text') return;
+    closeTextEdit(); snapshot();
+    S.obj.kind = '2d'; for (const p of S.points) delete p.t;
+    inval(BUILD); touch(); A.objectChanged(); toast('Converted to a 2D mesh. Every point is yours to edit now.');
+  };
+
   function deleteSel() { if (!S.sel.size || is3D()) return; snapshot(); const n = S.sel.size; S.points = S.points.filter((p) => !S.sel.has(p.id)); S.sel.clear(); inval(BUILD); emit(); toast(`Deleted ${n} point${n > 1 ? 's' : ''}`); }
 
   const onKey = (e: KeyboardEvent) => {
@@ -349,7 +427,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSel(); return; }
     if (k === 'escape') { S.sel.clear(); emit(); inval(PAINT, false); return; }
-    const map: Record<string, string> = is3D() ? { b: 'brush', e: 'erase', p: 'push', m: 'mark', o: 'orbit', a: 'add', h: 'pan' } : { b: 'brush', e: 'erase', p: 'push', m: 'mark', v: 'select', a: 'add', h: 'pan' };
+    const map: Record<string, string> = is3D() ? { b: 'brush', e: 'erase', p: 'push', m: 'mark', o: 'orbit', a: 'add', t: 'text', h: 'pan' } : { b: 'brush', e: 'erase', p: 'push', m: 'mark', v: 'select', a: 'add', t: 'text', h: 'pan' };
     if (map[k]) { setTool(map[k]); return; }
     if (k === '[' || k === ']') {
       const f = k === '[' ? 0.85 : 1.18;
@@ -401,6 +479,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       const ran = computeAll();
       if (ran > PAINT) updateStats();
       paintViewport(ctx);
+      placeTextEdit();
       zv.textContent = Math.round(S.cam.s * 100) + '%';
     }
     raf = requestAnimationFrame(frame);
@@ -504,9 +583,11 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     for (const o of S.objects) withObject(o, () => {
       if (o.kind === '3d') { P.oX *= sx; P.oY *= sy; P.oSize *= Math.min(sx, sy); }
       else S.points.forEach((p) => { p.x *= sx; p.y *= sy; });
+      if (o.kind === 'text') { P.tX *= sx; P.tY *= sy; P.tSize *= Math.min(sx, sy); P.tSpacing *= Math.min(sx, sy); P.tEdge *= Math.min(sx, sy); o.tAt = [P.tX, P.tY]; }
       S.dirty = BUILD;
     });
     P.W = w; P.H = hh; syncInspector(); invalAll(BUILD); fit(); updateChrome();
+    for (const o of S.objects) if (o.kind === 'text') void regenText(o, () => emit());
   };
   A.fillSurface = () => {
     if (!is3D()) return;
@@ -546,5 +627,5 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   updateChrome();
   raf = requestAnimationFrame(frame);
 
-  return () => { if (AN.on) { for (const o of S.objects) withObject(o, () => thaw()); AN.on = false; } S.mode = 'design'; alive = false; offChange(); cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); };
+  return () => { closeTextEdit(); if (AN.on) { for (const o of S.objects) withObject(o, () => thaw()); AN.on = false; } S.mode = 'design'; alive = false; offChange(); cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); };
 }
