@@ -99,10 +99,10 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   /* ---------- top bar ---------- */
   menuBtn.onclick = () => popupMenu(menuBtn, [
     { label: 'New canvas…', kbd: isDesktop() ? 'Ctrl+N' : undefined, run: files.newCanvas },
-    { label: 'Open…', kbd: 'Ctrl+O', run: files.open },
+    { label: 'Open project…', kbd: 'Ctrl+O', run: files.open },
     'sep',
-    { label: 'Save', kbd: 'Ctrl+S', run: () => void files.save() },
-    { label: 'Save as…', kbd: 'Ctrl+Shift+S', run: () => void files.saveAs() },
+    { label: isDesktop() ? 'Save project' : 'Save project (download)', kbd: 'Ctrl+S', run: () => void files.save() },
+    { label: 'Save project as…', kbd: 'Ctrl+Shift+S', run: () => void files.saveAs() },
     'sep',
     { label: 'Export SVG…', kbd: 'Ctrl+E', run: () => A.exportSVG() },
     { label: 'Export PNG…', kbd: 'Ctrl+Shift+E', run: () => A.exportPNG() },

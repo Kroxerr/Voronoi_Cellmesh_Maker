@@ -4,7 +4,8 @@ import { S } from './state';
 
 const P = S.P;
 export const LABEL_FAMILY = 'CellmeshLabel';
-export const labelFont = { name: '', loaded: false };
+/** The label font in use; `file` and `buf` are kept so project files can carry it. */
+export const labelFont = { name: '', loaded: false, file: '', buf: null as ArrayBuffer | null };
 
 /* ---------- shapes, all centred on 0,0 with size 1 ---------- */
 const poly = (n: number, rot = -Math.PI / 2, r = 0.5) => 'M' + Array.from({ length: n }, (_, i) => { const a = rot + (i * 2 * Math.PI) / n; return `${(Math.cos(a) * r).toFixed(4)} ${(Math.sin(a) * r).toFixed(4)}`; }).join('L') + 'Z';
@@ -78,16 +79,17 @@ function familyName(buf: ArrayBuffer, fallback: string) {
 
 /** Register a font file for the labels and remember it in this browser. */
 export async function useFontFile(buf: ArrayBuffer, fileName: string, remember = true) {
+  const keep = buf.slice(0);
   const face = new FontFace(LABEL_FAMILY, buf, { weight: '1 1000' });
   await face.load();
   for (const f of [...(document.fonts as any)]) if (f.family === LABEL_FAMILY || f.family === `"${LABEL_FAMILY}"`) document.fonts.delete(f);
   document.fonts.add(face);
-  labelFont.name = familyName(buf, fileName.replace(/\.[^.]+$/, '')); labelFont.loaded = true;
-  if (remember) { try { await store('label', { name: fileName, buf }); } catch { /* storage unavailable: font works until the tab closes */ } }
+  labelFont.name = familyName(keep, fileName.replace(/\.[^.]+$/, '')); labelFont.loaded = true; labelFont.file = fileName; labelFont.buf = keep;
+  if (remember) { try { await store('label', { name: fileName, buf: keep }); } catch { /* storage unavailable: font works until the tab closes */ } }
 }
 export async function forgetFont() {
   for (const f of [...(document.fonts as any)]) if (f.family === LABEL_FAMILY || f.family === `"${LABEL_FAMILY}"`) document.fonts.delete(f);
-  labelFont.name = ''; labelFont.loaded = false;
+  labelFont.name = ''; labelFont.loaded = false; labelFont.file = ''; labelFont.buf = null;
   try { await store('label', null); } catch { /* ignore */ }
 }
 /** Restore the remembered font on startup. */

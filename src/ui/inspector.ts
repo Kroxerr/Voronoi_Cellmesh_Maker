@@ -398,7 +398,7 @@ function fontCtl() {
   return h('div', { class: 'groups-wrap' },
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Font'), name),
     h('div', { class: 'btns' }, load, remove),
-    h('p', { class: 'hint' }, 'The font stays in this browser only and is never uploaded. SVG exports name the font, so install it to see it in Illustrator or Figma.'));
+    h('p', { class: 'hint' }, 'The font is remembered in this browser and saved inside your project files. SVG exports name the font, so install it to see it in Illustrator or Figma.'));
 }
 
 /* ---------- text objects ---------- */
