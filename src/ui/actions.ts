@@ -20,4 +20,8 @@ export const A: {
   importOBJ: () => void;
   snapShape: () => void;
   refreshAnim: () => void;
+  importImage: () => void;
+  dropImage: (dataUrl: string, name: string) => void;
+  regenImage: (live: boolean) => void;
+  fitImage: () => void;
 } = {} as any;

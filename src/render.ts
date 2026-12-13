@@ -1,9 +1,10 @@
 // Canvas drawing: the artwork (shared by viewport and PNG export) and editor overlays.
-import { S, groupById, withObject, is3D } from './state';
+import { S, groupById, withObject, is3D, Obj } from './state';
 import { drawMarkers } from './markers';
 import { objModel } from './engine';
 import { makeView, project } from './core/space';
 import { AN, pushGuide } from './anim';
+import { imageCache, imageRect, maskOverlay } from './core/imagemask';
 
 const P = S.P;
 const TAU = Math.PI * 2;
@@ -72,6 +73,17 @@ function drawModel(g: CanvasRenderingContext2D) {
   g.restore();
 }
 
+/** An image object's picture: in exports when "Include image in export" is on, in the viewport also as a guide.
+ *  While it is the object being edited, the mask can show on top as a tint or in black and white. */
+function drawImage(g: CanvasRenderingContext2D, o: Obj) {
+  const c = imageCache(o); if (!c || !c.el) return;
+  const R = imageRect(o, P), vp = S.viewportDraw;
+  if (P.iExport || (vp && P.iShow)) { g.save(); g.globalAlpha = P.iAlpha; g.drawImage(c.el, R.x, R.y, R.w, R.h); g.restore(); }
+  if (vp && o.id === S.activeId && S.mode === 'design' && P.iMaskShow !== 'off') {
+    const m = maskOverlay(o, P); if (m) { g.save(); g.imageSmoothingEnabled = true; g.drawImage(m, R.x, R.y, R.w, R.h); g.restore(); }
+  }
+}
+
 /** Background + every visible object (bottom to top), in world space, clipped to the canvas. */
 export function renderAll(g: CanvasRenderingContext2D) {
   if (!P.transparent) { g.fillStyle = P.bg; g.fillRect(0, 0, P.W, P.H); }
@@ -80,6 +92,7 @@ export function renderAll(g: CanvasRenderingContext2D) {
     if (!o.visible) continue;
     withObject(o, () => {
       if (S.viewportDraw && o.kind === '3d' && P.m3Show) drawModel(g);
+      if (o.kind === 'img') drawImage(g, o);
       drawArt(g);
     });
   }

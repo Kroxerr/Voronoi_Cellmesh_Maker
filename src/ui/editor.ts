@@ -87,8 +87,9 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     h('button', { class: 'icon-btn sm close', type: 'button', title: 'Close', 'aria-label': 'Close and start painting', html: icon('close'), onclick: () => { emptyClosed = true; updateChrome(); } }),
     h('div', { class: 'ic', html: `<svg viewBox="0 0 24 24">${TOOL_ICONS.brush}</svg>` }),
     h('div', { class: 'empty-text' }),
-    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: () => A.example() }, 'Try an example')));
+    h('div', { class: 'row' }, h('button', { class: 'btn ex-btn', type: 'button', onclick: () => A.example() }, 'Try an example')));
   const emptyText = empty.querySelector('.empty-text') as HTMLElement;
+  const exBtn = empty.querySelector('.ex-btn') as HTMLElement;
   const viewport = h('main', { class: 'viewport' }, cv, toolbar, hint, stats, empty, playbar, busy);
   const props = h('aside', { class: 'props', 'aria-label': 'Properties' });
   root.append(h('div', { class: 'editor' }, topbar, h('div', { class: 'work' }, viewport, props)));
@@ -374,9 +375,13 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     undoBtn.toggleAttribute('disabled', !S.undo.length); redoBtn.toggleAttribute('disabled', !S.redo.length);
     const isEmpty = S.points.length === 0, anim = S.mode === 'animate';
     empty.hidden = emptyClosed || !isEmpty || !!S.drag || anim;
-    emptyText.innerHTML = is3D()
+    emptyText.innerHTML = S.obj.kind === 'img'
+      ? (S.obj.image ? '<h3>No points yet</h3><p>No part of the picture passes the threshold. Move <b>Threshold</b> in Image on the right, or switch between Brightest and Darkest areas.</p>' : '<h3>Start from a picture</h3><p><b>Import image…</b> in Image on the right, or drop a picture on the window. Points spread over its brightest or darkest areas and you can move, add or erase them after.</p>')
+      : is3D()
       ? '<h3>Paint points onto the shape</h3><p>Drag over the model with the brush and the mesh wraps around it. Turn it with <b>Ctrl</b>+right-drag or the <b>Orbit</b> tool (O), or <b>Fill surface</b> in 3D shape on the right to cover it all.</p>'
       : '<h3>Paint points to grow a mesh</h3><p>Drag on the canvas with the brush. Points connect to their neighbours as you paint. Pick a colour in Colours on the right before painting each area.</p>';
+    exBtn.textContent = S.obj.kind === 'img' ? 'Import image…' : 'Try an example';
+    exBtn.hidden = S.obj.kind === 'img' && !!S.obj.image;
     stats.hidden = isEmpty || anim;
     playbar.hidden = !anim;
     modeSeg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.mode === S.mode)));
@@ -468,6 +473,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   A.clearPoints = () => { if (!S.points.length) return; snapshot(); S.points = []; S.sel.clear(); inval(BUILD); emit(); };
   A.syncInspector = syncInspector;
   A.example = () => {
+    if (S.obj.kind === 'img') { A.importImage(); return; }
     if (is3D()) {
       // two colours wrapped round the shape
       snapshot();
@@ -503,7 +509,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     const sx = w / P.W, sy = hh / P.H;
     for (const o of S.objects) withObject(o, () => {
       if (o.kind === '3d') { P.oX *= sx; P.oY *= sy; P.oSize *= Math.min(sx, sy); }
-      else S.points.forEach((p) => { p.x *= sx; p.y *= sy; });
+      else { S.points.forEach((p) => { p.x *= sx; p.y *= sy; }); if (o.kind === 'img') { P.iX *= sx; P.iY *= sy; P.iSize *= Math.min(sx, sy); } }
       S.dirty = BUILD;
     });
     P.W = w; P.H = hh; syncInspector(); invalAll(BUILD); fit(); updateChrome();

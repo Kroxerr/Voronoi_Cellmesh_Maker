@@ -22,6 +22,7 @@ export function serialize() {
         : [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0]),
       markShape: o.markShape ? { name: o.markShape.name, text: o.markShape.txt } : null,
       custom: o.custom,
+      image: o.image,
     })),
   });
 }
@@ -48,13 +49,14 @@ export async function deserialize(text: string, path: string | null, fileName: s
   for (const d of objs) {
     const look: Record<string, any> = {};
     for (const k of OBJ_KEYS) if (d.settings && k in d.settings) look[k] = d.settings[k];
-    const o: Obj = makeObject(d.kind === '3d' ? '3d' : '2d', d.name, look);
+    const o: Obj = makeObject(d.kind === '3d' || d.kind === 'img' ? d.kind : '2d', d.name, look);
     o.visible = d.visible !== false;
     o.groups = Array.isArray(d.groups) && d.groups.length ? d.groups : newGroups();
     o.activeGroup = o.groups.some((g: any) => g.id === d.activeGroup) ? d.activeGroup : o.groups[0].id;
     o.points = readPoints(d.points, o.groups);
     o.markShape = d.markShape ? parseSvg(d.markShape.text, d.markShape.name) : null;
     o.custom = d.custom || null;
+    o.image = d.image && typeof d.image.src === 'string' && /^data:image\//.test(d.image.src) ? d.image : null;
     S.objects.push(o);
   }
   if (!S.objects.length) S.objects.push(makeObject('2d'));

@@ -95,11 +95,17 @@ if (isDesktop()) {
 } else {
   window.addEventListener('beforeunload', (e) => { if (screen === 'editor' && S.modified) { e.preventDefault(); e.returnValue = ''; } });
 }
-// files dropped on the window: open projects, ignore the rest
+// files dropped on the window: open projects, start image meshes from pictures, ignore the rest
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
-  const f = e.dataTransfer?.files?.[0]; if (!f || !/\.cellmesh$/i.test(f.name)) return;
+  const f = e.dataTransfer?.files?.[0]; if (!f) return;
+  // a picture dropped on the editor starts an image mesh
+  if (screen === 'editor' && S.mode === 'design' && /^image\//.test(f.type)) {
+    const r = new FileReader(); r.onload = () => A.dropImage(String(r.result), f.name); r.readAsDataURL(f);
+    return;
+  }
+  if (!/\.cellmesh$/i.test(f.name)) return;
   if (await confirmDiscard()) loadProject(await f.text(), null, f.name).catch((err) => toast(err.message, true));
 });
 

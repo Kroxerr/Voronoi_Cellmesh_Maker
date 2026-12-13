@@ -6,6 +6,8 @@
 // (S.P's per-object keys, S.points, S.groups, S.G, S.L…), so the mesh/look/render code only ever sees one
 // object. withObject() loads another object temporarily to compute or draw it.
 
+import type { ImgSrc } from './core/imagemask';
+
 export const PAINT = 1, LOOK = 2, BUILD = 3;
 
 /** A painted point: position, colour group, and a random seed `r` used for size variation. */
@@ -38,6 +40,9 @@ export const DEFAULTS = {
   // 3D objects: shape, placement on the canvas, viewport model and culling
   shape: 'sphere', oX: 960, oY: 540, oSize: 700, oRx: 22, oRy: 28, oRz: 0, oPersp: 0.35,
   m3Show: true, m3Alpha: 1, cullAlpha: 0.12,
+  // image objects: placement, the black-and-white mask, and how points are spread over it
+  iX: 960, iY: 540, iSize: 1920, iShow: true, iAlpha: 0.5, iExport: false, iMaskShow: 'tint',
+  iMode: 'bright', iThresh: 0.6, iSoft: 1, iSpacing: 18, iVar: 0.4, iEdge: true, iSeed: 1, iAuto: true,
   // animation (seamless loop)
   aMode: 'signal', aLoop: 6, aCycles: 1, aSeed: 1, aFps: 30,
   aHi: '#ff4d2e', aDim: 0.55, aGlow: 0.8, aBump: 0.6,                  // highlight look (signal, flow)
@@ -62,12 +67,14 @@ export const newGroups = (): Group[] => [{ id: 1, name: 'Blue', color: GROUP_COL
 export const DOC_KEYS = ['W', 'H', 'bg', 'transparent', 'bMode', 'bSize', 'bSpacing', 'bVar', 'bPressure', 'eraseSize', 'eraseStrength', 'pushSize', 'pushStrength', 'markSize', 'aLoop', 'aFps', 'exportScale', 'showHandles'];
 export const OBJ_KEYS = Object.keys(DEFAULTS).filter((k) => !DOC_KEYS.includes(k));
 
-export type Kind = '2d' | '3d';
+/** 2D mesh, 3D shape, or a 2D mesh grown from an image's bright or dark areas. */
+export type Kind = '2d' | '3d' | 'img';
 export interface Obj {
   id: number; name: string; kind: Kind; visible: boolean;
   look: Record<string, any>;           // this object's per-object settings (live in S.P while loaded)
   points: Pt[]; groups: Group[]; activeGroup: number; markShape: any;
   custom: { name: string; v: number[]; f: number[] } | null; // imported OBJ model (3D)
+  image: ImgSrc | null;                // source picture (image objects)
   // caches, rebuilt as needed
   G: any; L: any; dirty: number; stats: any; AD: any; model: any;
 }
@@ -155,17 +162,19 @@ export function setActive(id: number) {
   if (!o.G) S.dirty = Math.max(S.dirty, BUILD);
   emit();
 }
-const OBJ_NAMES: Record<Kind, string> = { '2d': 'Mesh', '3d': 'Shape' };
+const OBJ_NAMES: Record<Kind, string> = { '2d': 'Mesh', '3d': 'Shape', img: 'Image' };
 /** A new object with default look settings. Not added to the document. */
 export function makeObject(kind: Kind, name?: string, look: Record<string, any> = {}): Obj {
   const d: any = clone(DEFAULTS), P = S.P, lk: Record<string, any> = {};
   for (const k of OBJ_KEYS) lk[k] = d[k];
   // 3D shapes start as a wireframe with small joints, which reads best wrapped round a form
   if (kind === '3d') Object.assign(lk, { oX: P.W / 2, oY: P.H / 2, oSize: Math.round(Math.min(P.W, P.H) * 0.62), cSizeMode: 'fixed', cSize: 3.5, cColorMode: 'solid', cOrder: 'above', lWidth: 1.2 });
+  // image meshes start as fine lines with small dots, the poster look over the picture
+  if (kind === 'img') Object.assign(lk, { iX: P.W / 2, iY: P.H / 2, iSize: P.W, cSizeMode: 'fixed', cSize: 2.5, cVar: 0, cColorMode: 'solid', cOrder: 'above', lWidth: 1 });
   Object.assign(lk, look);
   const id = S.nextObjId++;
   const n = S.objects.filter((o) => o.kind === kind).length + 1;
-  return { id, name: name || `${OBJ_NAMES[kind]} ${n}`, kind, visible: true, look: lk, points: [], groups: newGroups(), activeGroup: 1, markShape: null, custom: null, G: null, L: null, dirty: BUILD, stats: newStats(), AD: {}, model: null };
+  return { id, name: name || `${OBJ_NAMES[kind]} ${n}`, kind, visible: true, look: lk, points: [], groups: newGroups(), activeGroup: 1, markShape: null, custom: null, image: null, G: null, L: null, dirty: BUILD, stats: newStats(), AD: {}, model: null };
 }
 /** Add an object above the active one and make it active. */
 export function addObject(o: Obj) {

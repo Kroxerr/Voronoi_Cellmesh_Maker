@@ -1,9 +1,10 @@
 // SVG export: background, then one group per visible object (bottom to top) with faces, lines, circles and
-// markers as separate layers. Parts of a 3D object hidden behind its model go in their own "culled" group.
+// markers as separate layers. Image objects can include their picture underneath. Parts of a 3D object hidden behind its model go in their own "culled" group.
 import { S, withObject } from './state';
 import { opsToD } from './geom';
 import { markersSVG } from './markers';
 import { lineWidthAt } from './render';
+import { imageRect } from './core/imagemask';
 
 const P = S.P;
 const BLEND_CSS: Record<string, string> = { 'source-over': '', screen: 'screen', multiply: 'multiply', lighter: 'plus-lighter', overlay: 'overlay' };
@@ -50,9 +51,13 @@ export function buildSVG() {
   for (const o of S.objects) {
     if (!o.visible) continue;
     withObject(o, () => {
-      const L = S.L; if (!L || !S.G?.pts.length) return;
+      const L = S.L, pic = o.kind === 'img' && o.image && P.iExport;
+      if (!pic && (!L || !S.G?.pts.length)) return;
       let id = slug(o.name); while (used.has(id)) id += '-2'; used.add(id);
       out.push(`<g id="${id}" data-name="${esc(o.name)}">`);
+      // image objects: the picture under the mesh, when it is part of the artwork
+      if (pic) { const R = imageRect(o, P); out.push(`<image id="${id}-image" href="${o.image!.src}" x="${f(R.x)}" y="${f(R.y)}" width="${f(R.w)}" height="${f(R.h)}" preserveAspectRatio="none"${P.iAlpha < 1 ? ` opacity="${P.iAlpha}"` : ''}/>`); }
+      if (!L || !S.G?.pts.length) { out.push('</g>'); return; }
       // hidden parts first, so they sit underneath
       if (L.cull && P.cullAlpha > 0) {
         const inner: string[] = [];
