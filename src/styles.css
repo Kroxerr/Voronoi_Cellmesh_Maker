@@ -316,3 +316,16 @@ body.sampling, body.sampling * { cursor: crosshair !important; }
 .text-inp { width: 100%; min-height: 44px; font-size: 13px; }
 .btns.three .btn, .btns.four .btn { flex: 1 1 0; justify-content: center; padding: 0 6px; }
 .text-edit { position: absolute; z-index: 6; padding: 7px 10px; border: 1px solid var(--accent); border-radius: 6px; background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.12); font-size: 14px; line-height: 18px; resize: none; outline: none; color: var(--fg); }
+
+/* build speed curve */
+.curve-ed { display: flex; flex-direction: column; gap: 8px; }
+.curve-box { background: var(--panel-2); border-radius: 6px; padding: 4px; }
+.curve-svg { display: block; width: 100%; max-width: 140px; aspect-ratio: 1; touch-action: none; overflow: visible; }
+.curve-grid { fill: none; stroke: var(--line-strong); stroke-width: .5; }
+.curve-diag { fill: none; stroke: var(--line-strong); stroke-width: .5; stroke-dasharray: 2 2; }
+.curve-arm { stroke: var(--fg-3); stroke-width: .75; }
+.curve-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+.curve-handle { fill: #fff; stroke: var(--accent); stroke-width: 1.5; cursor: grab; }
+.curve-handle:focus-visible { outline: none; stroke-width: 2.5; }
+.curve-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.curve-presets .btn { height: 24px; padding: 0 8px; font-size: 11px; }

@@ -7,6 +7,7 @@ import { popupMenu } from './dom';
 import { clamp } from '../color';
 import { h, icon, toast } from './dom';
 import { gradientEditor } from './gradient';
+import { curveEditor } from './curve';
 import { labelFont, useFontFile, forgetFont, parseSvg } from '../markers';
 import { pickFile } from '../platform';
 import { prepareImage, fitImage, imageReady, generateImagePoints } from '../core/imagemask';
@@ -119,7 +120,8 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
   { id: 'anim', title: 'Animation', mode: 'animate', items: [
     { t: 'select', k: 'aMode', label: 'Motion', opts: [['signal', 'Signal'], ['build', 'Build'], ['flow', 'Edge flow'], ['push', 'Push'], ['step', 'Step'], ['drift', 'Drift']], dirty: LK, after: () => A.refreshAnim() },
     { t: 'note', html: 'Pulses travel along the lines from start points and light up joints as they pass. The mesh itself stays still.', show: () => P.aMode === 'signal' },
-    { t: 'note', html: 'Lines draw themselves in from the start points, joints pop in, everything holds, then retracts.', show: () => P.aMode === 'build' },
+    { t: 'note', html: 'Joints arrive one by one from the start points. Each one overshoots and tugs the lines around it, so the structure wobbles and settles as it builds. It holds, then lets go from the outside in.', show: () => P.aMode === 'build' && P.aArrive !== 'draw' },
+    { t: 'note', html: 'Lines draw themselves in from the start points, joints pop in, everything holds, then retracts.', show: () => P.aMode === 'build' && P.aArrive === 'draw' },
     { t: 'note', html: 'Highlights slide along edge loops: rows of lines that run straight through joints with four connections.', show: () => P.aMode === 'flow' },
     { t: 'note', html: 'Joints jump to new spots on a beat with snappy easing, then hold.', show: () => P.aMode === 'step' },
     { t: 'note', html: 'Balls travel along a path and split the mesh like a zip opening. Lines crossing the path come apart and their joints are pushed to either side, where they stay. Joints bump their neighbours aside rather than piling up. At the end everything eases back together. Draw the path with the <b>Path</b> tool (D).', show: () => P.aMode === 'push' },
@@ -143,8 +145,14 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
     { t: 'range', k: 'aWidth', label: 'Pulse length', min: 0.03, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'signal' },
     { t: 'range', k: 'aSpread', label: 'Travel time', min: 0.1, max: 4, step: 0.05, unit: '×', dirty: LK, show: () => P.aMode === 'signal', title: 'How long a pulse takes to cross the mesh, in repeats. Above 1, several pulses are on their way at once.' },
     // build
+    { t: 'select', k: 'aArrive', label: 'Joints', opts: [['grow', 'Grow out'], ['drop', 'Drop into place'], ['fly', 'Fly in'], ['draw', 'Draw lines (classic)']], dirty: LK, show: () => P.aMode === 'build', title: 'Grow out: each joint shoots out of the one before it. Drop: joints fall from above and bounce into place. Fly in: they come in from all around and snap together. Classic: the earlier trim-path draw-in, no physics.' },
+    { t: 'buttons', items: [['Elastic', () => buildFeel(0.75, 0.7, 1.6)], ['Mechanical', () => buildFeel(0.45, 0.18, 4.2)], ['Jelly', () => buildFeel(1, 0.9, 1.1)]], show: () => P.aMode === 'build' && P.aArrive !== 'draw' },
+    { t: 'range', k: 'aTug', label: 'Tug', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'build' && P.aArrive !== 'draw', title: 'How hard each arriving joint pulls on its lines, and through them on the rest of the structure.' },
+    { t: 'range', k: 'aBounce', label: 'Bounce', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'build' && P.aArrive !== 'draw', title: 'Low settles straight away like a mechanism clicking in. High wobbles a while like jelly.' },
+    { t: 'range', k: 'aSnapHz', label: 'Spring speed', min: 0.5, max: 5, step: 0.1, unit: ' Hz', dirty: LK, show: () => P.aMode === 'build' && P.aArrive !== 'draw', title: 'How fast joints spring into place. High is snappy and mechanical, low is slow and floaty.' },
+    { t: 'curve', show: () => P.aMode === 'build' },
     { t: 'range', k: 'aHold', label: 'Hold', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'build', title: 'Share of the loop the finished mesh stays on screen.' },
-    { t: 'range', k: 'aEdgeDur', label: 'Line draw time', min: 0.02, max: 0.9, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'build', title: 'How long each line takes to draw. Short is a crisp sweep, long overlaps more.' },
+    { t: 'range', k: 'aEdgeDur', label: 'Line draw time', min: 0.02, max: 0.9, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'build', title: 'How long each line takes to draw. Short is a crisp sweep, long overlaps more. With physics, the line a joint grows along always stretches out with it.' },
     // flow
     { t: 'range', k: 'aDensity', label: 'Loops lit', min: 0.02, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'flow' },
     { t: 'range', k: 'aTail', label: 'Trail length', min: 0.5, max: 30, step: 0.5, dirty: LK, show: () => P.aMode === 'flow', title: 'In lines.' },
@@ -597,6 +605,8 @@ A.dropImage = async (dataUrl: string, name: string) => {
   } catch (err) { toast((err as Error).message, true); }
 };
 let lastRegen = 0, regenQueued = false;
+/** Build feel presets: tug, bounce and spring speed together. */
+function buildFeel(tug: number, bounce: number, hz: number) { Object.assign(P, { aTug: tug, aBounce: bounce, aSnapHz: hz }); syncInspector(); inval(LK); touch(); }
 /** Spread the points over the mask again. `live` comes from dragging a setting: one undo step per gesture, at most once a frame. */
 A.regenImage = (live: boolean) => {
   if (!isImg()) return;
@@ -647,6 +657,7 @@ export function buildInspector(root: HTMLElement) {
         binds.push(() => { c.checked = P[it.k]; });
         node = h('label', { class: 'check' }, c, it.label);
       } else if (it.t === 'gradient') node = gradientEditor((f) => binds.push(f));
+      else if (it.t === 'curve') node = curveEditor((f) => binds.push(f));
       else if (it.t === 'groups') node = groupsCtl();
       else if (it.t === 'objects') node = objectsCtl();
       else if (it.t === 'font') node = fontCtl();
