@@ -5,6 +5,7 @@ import { objModel } from './engine';
 import { makeView, project } from './core/space';
 import { AN, pushGuide } from './anim';
 import { imageCache, imageRect, maskOverlay } from './core/imagemask';
+import { svgImage, svgRect, svgsReady } from './core/svglayer';
 import { textBounds } from './text';
 
 const P = S.P;
@@ -85,6 +86,13 @@ function drawImage(g: CanvasRenderingContext2D, o: Obj) {
   }
 }
 
+/** An SVG layer: the imported SVG as it is, at its place and opacity. */
+function drawSvg(g: CanvasRenderingContext2D, o: Obj) {
+  const el = svgImage(o); if (!el) return;
+  const R = svgRect(o, P);
+  g.save(); g.globalAlpha = P.vAlpha; g.drawImage(el, R.x, R.y, R.w, R.h); g.restore();
+}
+
 /** Background + every visible object (bottom to top), in world space, clipped to the canvas. */
 export function renderAll(g: CanvasRenderingContext2D) {
   if (!P.transparent) { g.fillStyle = P.bg; g.fillRect(0, 0, P.W, P.H); }
@@ -94,6 +102,7 @@ export function renderAll(g: CanvasRenderingContext2D) {
     withObject(o, () => {
       if (S.viewportDraw && o.kind === '3d' && P.m3Show) drawModel(g);
       if (o.kind === 'img') drawImage(g, o);
+      if (o.kind === 'svg') { drawSvg(g, o); return; }
       drawArt(g);
     });
   }
@@ -193,7 +202,8 @@ function overlay(g: CanvasRenderingContext2D) {
 }
 
 /** Render the finished artwork to a PNG blob at the export scale. */
-export function renderPNG(scale: number): Promise<Blob> {
+export async function renderPNG(scale: number): Promise<Blob> {
+  await svgsReady();
   return new Promise((res) => {
     const c = document.createElement('canvas'); c.width = Math.round(P.W * scale); c.height = Math.round(P.H * scale);
     const g = c.getContext('2d')!; g.setTransform(scale, 0, 0, scale, 0, 0);

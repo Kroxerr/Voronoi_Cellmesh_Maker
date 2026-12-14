@@ -95,11 +95,16 @@ if (isDesktop()) {
 } else {
   window.addEventListener('beforeunload', (e) => { if (screen === 'editor' && S.modified) { e.preventDefault(); e.returnValue = ''; } });
 }
-// files dropped on the window: open projects, start image meshes from pictures, ignore the rest
+// files dropped on the window: open projects, add SVG layers, start image meshes from pictures, ignore the rest
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
   const f = e.dataTransfer?.files?.[0]; if (!f) return;
+  // an SVG dropped on the editor becomes an SVG layer
+  if (screen === 'editor' && S.mode === 'design' && (f.type === 'image/svg+xml' || /\.svg$/i.test(f.name))) {
+    A.dropSvg(await f.text(), f.name);
+    return;
+  }
   // a picture dropped on the editor starts an image mesh
   if (screen === 'editor' && S.mode === 'design' && /^image\//.test(f.type)) {
     const r = new FileReader(); r.onload = () => A.dropImage(String(r.result), f.name); r.readAsDataURL(f);

@@ -208,6 +208,8 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (t === 'pin') { snapshot(); const on = e.altKey ? false : null; const n = pinAt(wx, wy, on, 12 / S.cam.s); S.drag = { kind: 'pin', on: e.altKey ? false : true, moved: false }; if (n) { inval(LOOK); touch(); updateAnimPanel(); } else S.undo.pop(); return; }
     if (S.mode === 'animate') return;
     if (t === 'text') { e.preventDefault(); textDown(wx, wy); return; }
+    // SVG layers only show their file: nothing on them is painted, moved or erased
+    if (S.obj.kind === 'svg') { if (['brush', 'erase', 'push', 'mark', 'add', 'select'].includes(t)) toast('SVG layers can’t be edited here. Pick a mesh in Objects to paint.'); return; }
     if (is3D()) { down3(t, e, wx, wy); return; }
     if ((t === 'brush' && e.altKey) || t === 'erase') {
       snapshot(); const only = e.shiftKey ? S.activeGroup : undefined, tested = new Set<number>();
@@ -451,16 +453,18 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     dims.textContent = `${P.W} × ${P.H}`;
     dot.hidden = !S.modified;
     undoBtn.toggleAttribute('disabled', !S.undo.length); redoBtn.toggleAttribute('disabled', !S.redo.length);
-    const isEmpty = S.points.length === 0, anim = S.mode === 'animate';
-    empty.hidden = emptyClosed || !isEmpty || !!S.drag || anim;
-    emptyText.innerHTML = S.obj.kind === 'img'
+    const isEmpty = S.points.length === 0, anim = S.mode === 'animate', svgL = S.obj.kind === 'svg';
+    empty.hidden = emptyClosed || !isEmpty || !!S.drag || anim || (svgL && !!S.obj.svg);
+    emptyText.innerHTML = svgL
+      ? '<h3>Add an SVG</h3><p><b>Import SVG…</b> in SVG layer on the right, or drop an .svg file on the window. It shows as it is, on top of the meshes below it in Objects.</p>'
+      : S.obj.kind === 'img'
       ? (S.obj.image ? '<h3>No points yet</h3><p>No part of the picture passes the threshold. Move <b>Threshold</b> in Image on the right, or switch between Brightest and Darkest areas.</p>' : '<h3>Start from a picture</h3><p><b>Import image…</b> in Image on the right, or drop a picture on the window. Points spread over its brightest or darkest areas and you can move, add or erase them after.</p>')
       : is3D()
       ? '<h3>Paint points onto the shape</h3><p>Drag over the model with the brush and the mesh wraps around it. Turn it with <b>Ctrl</b>+right-drag or the <b>Orbit</b> tool (O), or <b>Fill surface</b> in 3D shape on the right to cover it all.</p>'
       : '<h3>Paint points to grow a mesh</h3><p>Drag on the canvas with the brush. Points connect to their neighbours as you paint. Pick a colour in Colours on the right before painting each area.</p>';
-    exBtn.textContent = S.obj.kind === 'img' ? 'Import image…' : 'Try an example';
+    exBtn.textContent = svgL ? 'Import SVG…' : S.obj.kind === 'img' ? 'Import image…' : 'Try an example';
     exBtn.hidden = S.obj.kind === 'img' && !!S.obj.image;
-    stats.hidden = isEmpty || anim;
+    stats.hidden = isEmpty || anim || svgL;
     playbar.hidden = !anim;
     modeSeg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.mode === S.mode)));
   }
@@ -552,6 +556,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   A.clearPoints = () => { if (!S.points.length) return; snapshot(); S.points = []; S.sel.clear(); inval(BUILD); emit(); };
   A.syncInspector = syncInspector;
   A.example = () => {
+    if (S.obj.kind === 'svg') { A.importSvg(); return; }
     if (S.obj.kind === 'img') { A.importImage(); return; }
     if (is3D()) {
       // two colours wrapped round the shape

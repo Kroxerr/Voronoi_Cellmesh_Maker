@@ -24,6 +24,9 @@ export const A: {
   dropImage: (dataUrl: string, name: string) => void;
   regenImage: (live: boolean) => void;
   fitImage: () => void;
+  importSvg: () => void;
+  dropSvg: (text: string, name: string) => void;
+  fitSvg: () => void;
   textRegen: () => void;
   addText: (x?: number, y?: number) => void;
   convertText: () => void;

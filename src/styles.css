@@ -315,6 +315,7 @@ body.sampling, body.sampling * { cursor: crosshair !important; }
 /* text objects */
 .text-inp { width: 100%; min-height: 44px; font-size: 13px; }
 .btns.three .btn, .btns.four .btn { flex: 1 1 0; justify-content: center; padding: 0 6px; }
+.btns.five .btn { flex: 1 1 28%; justify-content: center; padding: 0 6px; }
 .text-edit { position: absolute; z-index: 6; padding: 7px 10px; border: 1px solid var(--accent); border-radius: 6px; background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.12); font-size: 14px; line-height: 18px; resize: none; outline: none; color: var(--fg); }
 
 /* build speed curve */
