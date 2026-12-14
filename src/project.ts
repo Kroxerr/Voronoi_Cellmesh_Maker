@@ -1,10 +1,11 @@
 // .cellmesh project files: document settings and the objects (each with its settings, colour groups and points), as JSON.
-// Everything a project needs travels inside the file: pictures of image objects and imported 3D models are embedded,
+// Everything a project needs travels inside the file: pictures of image objects, SVG layers and imported 3D models are embedded,
 // and so are font files loaded for text objects and for the vertex numbers (base64), so a project opens the same anywhere.
 // Version 2 files (one mesh per document) open as a document with a single 2D object.
 import { S, DEFAULTS, BUILD, DOC_KEYS, OBJ_KEYS, inval, newGroups, makeObject, syncObj, setActive, clone, Obj } from './state';
 import { parseSvg, labelFont, useFontFile } from './markers';
 import { prepareTextObjects, textFontFile, loadTextFont } from './text';
+import { prepareSvg } from './core/svglayer';
 
 export const PROJECT_FILTER = [{ name: 'Cellmesh project', extensions: ['cellmesh'] }];
 const VERSION = 3;
@@ -63,6 +64,7 @@ export function serialize() {
       markShape: o.markShape ? { name: o.markShape.name, text: o.markShape.txt } : null,
       custom: o.custom,
       image: o.image,
+      ...(o.kind === 'svg' ? { svg: o.svg || null } : {}),
     })),
   });
 }
@@ -93,7 +95,7 @@ export async function deserialize(text: string, path: string | null, fileName: s
     const look: Record<string, any> = {};
     for (const k of OBJ_KEYS) if (d.settings && k in d.settings) look[k] = d.settings[k];
     if (typeof look.tFont === 'string' && fontMap[look.tFont]) look.tFont = fontMap[look.tFont];
-    const kind = d.kind === '3d' || d.kind === 'text' || d.kind === 'img' ? d.kind : '2d';
+    const kind = d.kind === '3d' || d.kind === 'text' || d.kind === 'img' || d.kind === 'svg' ? d.kind : '2d';
     const o: Obj = makeObject(kind, d.name, look);
     o.visible = d.visible !== false;
     o.groups = Array.isArray(d.groups) && d.groups.length ? d.groups : newGroups();
@@ -102,6 +104,9 @@ export async function deserialize(text: string, path: string | null, fileName: s
     o.markShape = d.markShape ? parseSvg(d.markShape.text, d.markShape.name) : null;
     o.custom = d.custom || null;
     o.image = d.image && typeof d.image.src === 'string' && /^data:image\//.test(d.image.src) ? d.image : null;
+    if (kind === 'svg' && d.svg && typeof d.svg.text === 'string') {
+      try { o.svg = prepareSvg(d.svg.text, d.svg.name || o.name); } catch { o.svg = null; }
+    }
     S.objects.push(o);
   }
   if (!S.objects.length) S.objects.push(makeObject('2d'));

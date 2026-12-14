@@ -11,6 +11,7 @@ import { curveEditor } from './curve';
 import { labelFont, useFontFile, forgetFont, parseSvg } from '../markers';
 import { pickFile } from '../platform';
 import { prepareImage, fitImage, imageReady, generateImagePoints } from '../core/imagemask';
+import { prepareSvg, fitSvg } from '../core/svglayer';
 import { A } from './actions';
 import { TEXT_FONTS, fontLabel, loadTextFont, regenText, moveLoaded } from '../text';
 import { colorInput } from './colorpicker';
@@ -247,6 +248,15 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
     { t: 'range', k: 'iX', label: 'X', min: -4000, max: 16000, step: 1, dirty: PT, after: regen, title: 'Centre of the picture.' },
     { t: 'range', k: 'iY', label: 'Y', min: -4000, max: 16000, step: 1, dirty: PT, after: regen, title: 'Centre of the picture.' },
     { t: 'buttons', items: [['Fit to canvas', () => A.fitImage()]] },
+  ] },
+  { id: 'svglayer', title: 'SVG layer', kind: 'svg', items: [
+    { t: 'buttons', items: [['Import SVG…', () => A.importSvg(), 'primary'], ['Fit to canvas', () => A.fitSvg()]] },
+    { t: 'note', id: 'svgNote', html: '' },
+    { t: 'range', k: 'vAlpha', label: 'Opacity', min: 0, max: 1, step: 0.01, pct: true, dirty: PT },
+    { t: 'range', k: 'vW', label: 'Width', min: 1, max: 16000, step: 1, dirty: PT, title: 'Width of the SVG on the canvas, in px. The height follows.' },
+    { t: 'range', k: 'vX', label: 'X', min: -4000, max: 16000, step: 1, dirty: PT, title: 'Centre of the SVG.' },
+    { t: 'range', k: 'vY', label: 'Y', min: -4000, max: 16000, step: 1, dirty: PT, title: 'Centre of the SVG.' },
+    { t: 'note', html: 'An SVG layer shows the file as it is: nothing on it can be painted or selected. It is part of PNG, SVG and video exports and is saved inside the project. Move it up or down in Objects to put it in front of or behind meshes.' },
   ] },
   { id: 'groups', title: 'Colours', items: [{ t: 'groups' }] },
   { id: 'brush', title: 'Brushes', items: [
@@ -490,8 +500,9 @@ const OBJ_ICON: Record<string, string> = {
   '3d': '<svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>',
   text: '<svg viewBox="0 0 24 24"><path d="M5 6.5V4.5h14v2M12 4.5v15M9 19.5h6"/></svg>',
   img: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M4 17l5-4.5 3.5 3 3-2.5 4.5 4"/></svg>',
+  svg: '<svg viewBox="0 0 24 24"><path d="M5 19L12 5l7 14"/><path d="M8 13h8"/><circle cx="12" cy="5" r="1.6"/><circle cx="5" cy="19" r="1.6"/><circle cx="19" cy="19" r="1.6"/></svg>',
 };
-const OBJ_KIND_NAME: Record<string, string> = { '2d': '2D mesh', '3d': '3D shape', text: 'Text', img: 'Image mesh' };
+const OBJ_KIND_NAME: Record<string, string> = { '2d': '2D mesh', '3d': '3D shape', text: 'Text', img: 'Image mesh', svg: 'SVG layer' };
 function objectsCtl() {
   const list = h('div', { class: 'objs', role: 'listbox', 'aria-label': 'Objects' });
   const pick = (o: Obj) => { if (o.id === S.activeId) return; setActive(o.id); A.objectChanged(); };
@@ -537,7 +548,8 @@ function objectsCtl() {
   ]) }) as HTMLButtonElement;
   const addT = h('button', { class: 'btn', type: 'button', html: `${icon('plus')}<span>Text</span>`, onclick: () => A.addText() });
   const addI = h('button', { class: 'btn', type: 'button', title: 'A mesh grown from the brightest or darkest parts of a picture', html: `${icon('plus')}<span>Image</span>`, onclick: () => { snapshot(); addObject(makeObject('img')); touch(); A.objectChanged(); A.importImage(); } });
-  return h('div', { class: 'groups-wrap' }, list, h('div', { class: 'btns four' }, add2, addT, add3, addI), h('p', { class: 'hint' }, 'Each object has its own points, colours and look. Top of the list is in front. You can also drop a picture on the window to start an image mesh.'));
+  const addS = h('button', { class: 'btn', type: 'button', title: 'An SVG shown as it is on the canvas, for type and graphics on top of the mesh. Not editable here.', html: `${icon('plus')}<span>SVG</span>`, onclick: () => { snapshot(); addObject(makeObject('svg')); touch(); A.objectChanged(); A.importSvg(); } });
+  return h('div', { class: 'groups-wrap' }, list, h('div', { class: 'btns five' }, add2, addT, add3, addI, addS), h('p', { class: 'hint' }, 'Each object has its own points, colours and look. Top of the list is in front. You can also drop a picture on the window to start an image mesh, or an SVG to add it as an SVG layer.'));
 }
 function moveObj(o: Obj, to: number) {
   snapshot(); syncObj();
@@ -554,7 +566,7 @@ function removeObj(o: Obj) {
 function duplicate(o: Obj) {
   snapshot(); syncObj();
   const c = makeObject(o.kind, o.name + ' copy', clone(o.look));
-  c.groups = o.groups.map((g) => ({ ...g })); c.activeGroup = o.activeGroup; c.markShape = o.markShape; c.custom = o.custom; c.image = o.image; c.visible = o.visible;
+  c.groups = o.groups.map((g) => ({ ...g })); c.activeGroup = o.activeGroup; c.markShape = o.markShape; c.custom = o.custom; c.image = o.image; c.svg = o.svg; c.visible = o.visible;
   c.points = o.points.map((p) => ({ ...p, id: S.nextId++ }));
   if (o.kind === 'text') c.tAt = o.tAt ? [...o.tAt] : [c.look.tX, c.look.tY];
   setActive(o.id); addObject(c); touch(); A.objectChanged();
@@ -627,11 +639,45 @@ A.regenImage = (live: boolean) => {
 A.fitImage = () => { if (!S.obj.image) return; fitImage(S.obj.image, P); syncInspector(); inval(PAINT); touch(); regen(); };
 void withObject;
 
+/* ---------- SVG layers ---------- */
+function svgNote() {
+  const el = document.getElementById('svgNote'); if (!el) return;
+  const sv = S.obj.svg;
+  el.innerHTML = sv ? `<b>${sv.name.replace(/[<>&]/g, '')}</b> · ${Math.round(sv.w)} × ${Math.round(sv.h)}` : 'No SVG yet. <b>Import SVG…</b> or drop an .svg file on the window.';
+}
+/** Put an SVG into the loaded SVG layer and fit it to the canvas. */
+function setSvg(text: string, fileName: string) {
+  const sv = prepareSvg(text, fileName);
+  S.obj.svg = sv; fitSvg(sv, P);
+  if (/^SVG( \d+)?$/.test(S.obj.name)) S.obj.name = sv.name || S.obj.name;
+  inval(PAINT); touch(); emit(); syncInspector();
+}
+A.importSvg = async () => {
+  if (S.obj.kind !== 'svg') return;
+  try {
+    const f = await pickFile([{ name: 'SVG', extensions: ['svg'] }], 'text'); if (!f) { syncInspector(); return; }
+    snapshot(); setSvg(f.text!, f.name);
+  } catch (err) { toast((err as Error).message, true); }
+};
+/** An SVG dropped on the window: put it in the active SVG layer if it is empty, otherwise add a new layer on top. */
+A.dropSvg = (text: string, name: string) => {
+  try {
+    const sv = prepareSvg(text, name); // check it first, so a broken file adds no empty layer
+    snapshot();
+    if (!(S.obj.kind === 'svg' && !S.obj.svg)) { addObject(makeObject('svg')); A.objectChanged(); }
+    setSvg(sv.text, name);
+  } catch (err) { toast((err as Error).message, true); }
+};
+A.fitSvg = () => { if (!S.obj.svg) return; fitSvg(S.obj.svg, P); syncInspector(); inval(PAINT); touch(); };
+/** Sections an SVG layer shows: it has no points or look, only its place, the canvas and export. */
+const SVG_SECS = new Set(['objects', 'anim', 'animexport', 'canvas', 'svglayer', 'view', 'export']);
+
 export function buildInspector(root: HTMLElement) {
   root.innerHTML = ''; binds.length = 0;
   for (const sec of SCHEMA) {
     if (sec.mode !== 'both' && (sec.mode || 'design') !== S.mode) continue;
     if (sec.kind && sec.kind !== S.obj.kind) continue;
+    if (S.obj.kind === 'svg' && !SVG_SECS.has(sec.id)) continue;
     const closed = openState[sec.id] !== undefined ? !openState[sec.id] : !!sec.closed;
     const body = h('div', { class: 'body' });
     const hb = h('button', { type: 'button', 'aria-expanded': String(!closed), html: `${sec.title}<svg viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg>` });
@@ -717,4 +763,5 @@ export function syncInspector() {
   const note = document.getElementById('objNote');
   if (note && is3D()) note.innerHTML = P.shape === 'custom' && S.obj.custom ? `Model: <b>${S.obj.custom.name}</b>, ${S.obj.custom.f.length / 3} triangles.` : 'Changing the shape moves the painted points onto the new one.';
   if (isImg()) imgNote();
+  if (S.obj.kind === 'svg') svgNote();
 }

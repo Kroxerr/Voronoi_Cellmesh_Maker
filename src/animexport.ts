@@ -3,6 +3,7 @@ import { S, withObject } from './state';
 import { AN, poseAt } from './anim';
 import { computeLookNow } from './engine';
 import { renderAll } from './render';
+import { svgsReady } from './core/svglayer';
 
 /** Pose every object at time t and recompute its look. */
 export function poseAll(t: number) {
@@ -34,6 +35,7 @@ export const canRecordVideo = () => typeof MediaRecorder !== 'undefined' && type
  * frame interval, so the video plays at the right speed whatever the render time.
  */
 export async function exportWebM(scale: number, progress: (f: number) => void, cancelled: () => boolean): Promise<Blob | null> {
+  await svgsReady();
   const keep = AN.t, c = frameCanvas(scale), stream = (c as any).captureStream(0) as MediaStream, track = stream.getVideoTracks()[0] as any;
   const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
   const rec = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: Math.min(40e6, c.width * c.height * P.aFps * 0.25) });
@@ -83,6 +85,7 @@ function zip(files: { name: string; data: Uint8Array }[]) {
 }
 
 export async function exportPNGZip(scale: number, base: string, progress: (f: number) => void, cancelled: () => boolean): Promise<Blob | null> {
+  await svgsReady();
   const keep = AN.t, c = frameCanvas(scale), n = frameCount(), files: { name: string; data: Uint8Array }[] = [];
   const digits = String(n - 1).length < 4 ? 4 : String(n - 1).length;
   for (let f = 0; f < n; f++) {

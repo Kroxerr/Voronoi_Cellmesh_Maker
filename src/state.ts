@@ -7,6 +7,7 @@
 // object. withObject() loads another object temporarily to compute or draw it.
 
 import type { ImgSrc } from './core/imagemask';
+import type { SvgSrc } from './core/svglayer';
 
 export const PAINT = 1, LOOK = 2, BUILD = 3;
 
@@ -60,6 +61,8 @@ export const DEFAULTS = {
   // text objects: the text, its type settings, where it sits, and how points fill the letters
   txt: 'Type', tFont: 'Inter Variable', tWeight: 800, tItalic: false, tSize: 360, tLead: 1, tTrack: 0, tAlign: 'center',
   tX: 960, tY: 540, tFill: 'both', tSpacing: 26, tEdge: 16, tInset: 0, tVar: 0.3, tSeed: 1, tClip: true, tGroup: 1,
+  // SVG layers: where the imported SVG sits (centre, width) and its opacity
+  vX: 960, vY: 540, vW: 1920, vAlpha: 1,
   // overlays / misc
   showHandles: false, exportScale: 2,
 };
@@ -72,14 +75,15 @@ export const newGroups = (): Group[] => [{ id: 1, name: 'Blue', color: GROUP_COL
 export const DOC_KEYS = ['W', 'H', 'bg', 'transparent', 'bMode', 'bSize', 'bSpacing', 'bVar', 'bPressure', 'eraseSize', 'eraseStrength', 'pushSize', 'pushStrength', 'markSize', 'aLoop', 'aFps', 'exportScale', 'showHandles'];
 export const OBJ_KEYS = Object.keys(DEFAULTS).filter((k) => !DOC_KEYS.includes(k));
 
-/** 2D mesh, 3D shape, text, or a 2D mesh grown from an image's bright or dark areas. */
-export type Kind = '2d' | '3d' | 'text' | 'img';
+/** 2D mesh, 3D shape, text, a 2D mesh grown from an image's bright or dark areas, or an imported SVG shown as it is. */
+export type Kind = '2d' | '3d' | 'text' | 'img' | 'svg';
 export interface Obj {
   id: number; name: string; kind: Kind; visible: boolean;
   look: Record<string, any>;           // this object's per-object settings (live in S.P while loaded)
   points: Pt[]; groups: Group[]; activeGroup: number; markShape: any;
   custom: { name: string; v: number[]; f: number[] } | null; // imported OBJ model (3D)
   image: ImgSrc | null;                // source picture (image objects)
+  svg?: SvgSrc | null;                 // the imported SVG (SVG layers)
   // caches, rebuilt as needed
   G: any; L: any; dirty: number; stats: any; AD: any; model: any;
   /** Text objects: the position the generated points were made at (moving the text shifts them by the difference) */
@@ -171,7 +175,7 @@ export function setActive(id: number) {
   if (!o.G) S.dirty = Math.max(S.dirty, BUILD);
   emit();
 }
-const OBJ_NAMES: Record<Kind, string> = { '2d': 'Mesh', '3d': 'Shape', text: 'Text', img: 'Image' };
+const OBJ_NAMES: Record<Kind, string> = { '2d': 'Mesh', '3d': 'Shape', text: 'Text', img: 'Image', svg: 'SVG' };
 /** A new object with default look settings. Not added to the document. */
 export function makeObject(kind: Kind, name?: string, look: Record<string, any> = {}): Obj {
   const d: any = clone(DEFAULTS), P = S.P, lk: Record<string, any> = {};
@@ -182,10 +186,11 @@ export function makeObject(kind: Kind, name?: string, look: Record<string, any> 
   if (kind === 'img') Object.assign(lk, { iX: P.W / 2, iY: P.H / 2, iSize: P.W, cSizeMode: 'fixed', cSize: 2.5, cVar: 0, cColorMode: 'solid', cOrder: 'above', lWidth: 1 });
   // text starts in the middle of the canvas, sized to it, with spacing to suit the size
   if (kind === 'text') Object.assign(lk, { tX: P.W / 2, tY: P.H / 2, tSize: Math.round(Math.min(P.W, P.H) / 3), tSpacing: Math.max(4, Math.round(Math.min(P.W, P.H) / 66)), tEdge: Math.max(3, Math.round(Math.min(P.W, P.H) / 90)), cSizeMode: 'fixed', cSize: 3, cColorMode: 'solid', cOrder: 'above' });
+  if (kind === 'svg') Object.assign(lk, { vX: P.W / 2, vY: P.H / 2, vW: P.W });
   Object.assign(lk, look);
   const id = S.nextObjId++;
   const n = S.objects.filter((o) => o.kind === kind).length + 1;
-  return { id, name: name || `${OBJ_NAMES[kind]} ${n}`, kind, visible: true, look: lk, points: [], groups: newGroups(), activeGroup: 1, markShape: null, custom: null, image: null, G: null, L: null, dirty: BUILD, stats: newStats(), AD: {}, model: null, tAt: kind === 'text' ? [lk.tX, lk.tY] : undefined };
+  return { id, name: name || `${OBJ_NAMES[kind]} ${n}`, kind, visible: true, look: lk, points: [], groups: newGroups(), activeGroup: 1, markShape: null, custom: null, image: null, svg: null, G: null, L: null, dirty: BUILD, stats: newStats(), AD: {}, model: null, tAt: kind === 'text' ? [lk.tX, lk.tY] : undefined };
 }
 /** Add an object above the active one and make it active. */
 export function addObject(o: Obj) {

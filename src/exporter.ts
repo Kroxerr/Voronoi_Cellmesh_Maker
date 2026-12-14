@@ -1,10 +1,11 @@
 // SVG export: background, then one group per visible object (bottom to top) with faces, lines, circles and
-// markers as separate layers. Image objects can include their picture underneath. Parts of a 3D object hidden behind its model go in their own "culled" group.
+// markers as separate layers. SVG layers go in as the imported vector artwork. Image objects can include their picture underneath. Parts of a 3D object hidden behind its model go in their own "culled" group.
 import { S, withObject } from './state';
 import { opsToD } from './geom';
 import { markersSVG } from './markers';
 import { lineWidthAt } from './render';
 import { imageRect } from './core/imagemask';
+import { svgMarkup } from './core/svglayer';
 
 const P = S.P;
 const BLEND_CSS: Record<string, string> = { 'source-over': '', screen: 'screen', multiply: 'multiply', lighter: 'plus-lighter', overlay: 'overlay' };
@@ -51,6 +52,13 @@ export function buildSVG() {
   for (const o of S.objects) {
     if (!o.visible) continue;
     withObject(o, () => {
+      // SVG layers: the imported artwork, as vectors
+      if (o.kind === 'svg') {
+        if (!o.svg) return;
+        let id = slug(o.name); while (used.has(id)) id += '-2'; used.add(id);
+        out.push(`<g id="${id}" data-name="${esc(o.name)}"${P.vAlpha < 1 ? ` opacity="${P.vAlpha}"` : ''}>`, svgMarkup(o, P, id, f), '</g>');
+        return;
+      }
       const L = S.L, pic = o.kind === 'img' && o.image && P.iExport;
       if (!pic && (!L || !S.G?.pts.length)) return;
       let id = slug(o.name); while (used.has(id)) id += '-2'; used.add(id);
