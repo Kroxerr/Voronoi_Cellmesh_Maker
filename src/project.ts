@@ -55,12 +55,12 @@ export function serialize() {
     objects: S.objects.map((o) => ({
       name: o.name, kind: o.kind, visible: o.visible, settings: o.look,
       groups: o.groups, activeGroup: o.activeGroup,
-      // 2D: [x, y, group, size seed, marked, pinned]; 3D adds [z, nx, ny, nz] on the model; text adds [made from the text]
+      // 2D: [x, y, group, size seed, marked (1 marker, 2 ball, 3 both), pinned]; 3D adds [z, nx, ny, nz] on the model; text adds [made from the text]
       points: o.points.map((p) => o.kind === '3d'
-        ? [r5(p.x), r5(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0, r5(p.z || 0), r5(p.nx || 0), r5(p.ny || 0), r5(p.nz || 0)]
+        ? [r5(p.x), r5(p.y), p.g, Math.round(p.r * 1000) / 1000, (p.m ? 1 : 0) | (p.b ? 2 : 0), p.pin ? 1 : 0, r5(p.z || 0), r5(p.nx || 0), r5(p.ny || 0), r5(p.nz || 0)]
         : o.kind === 'text'
-          ? [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0, p.t ? 1 : 0]
-          : [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, p.m ? 1 : 0, p.pin ? 1 : 0]),
+          ? [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, (p.m ? 1 : 0) | (p.b ? 2 : 0), p.pin ? 1 : 0, p.t ? 1 : 0]
+          : [r2(p.x), r2(p.y), p.g, Math.round(p.r * 1000) / 1000, (p.m ? 1 : 0) | (p.b ? 2 : 0), p.pin ? 1 : 0]),
       markShape: o.markShape ? { name: o.markShape.name, text: o.markShape.txt } : null,
       custom: o.custom,
       image: o.image,
@@ -71,7 +71,7 @@ export function serialize() {
 
 function readPoints(list: any[], groups: any[], kind: string) {
   return (list || []).map(([x, y, g, r, m, pin, z, nx, ny, nz]: number[]) => {
-    const p: any = { x, y, g: g ?? groups[0].id, r: r ?? Math.random(), m: m ? 1 : 0, pin: pin ? 1 : 0, id: S.nextId++ };
+    const p: any = { x, y, g: g ?? groups[0].id, r: r ?? Math.random(), m: m & 1, b: m & 2 ? 1 : 0, pin: pin ? 1 : 0, id: S.nextId++ };
     if (kind === 'text') { if (z) p.t = 1; }
     else if (z !== undefined) Object.assign(p, { z, nx, ny, nz });
     return p;

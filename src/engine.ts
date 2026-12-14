@@ -6,6 +6,7 @@ import { S, BUILD, LOOK, groupById, is3D, Obj, withObject } from './state';
 import { gradLUT, hexRGB, rgbHex, q4, clamp } from './color';
 import { offsetPoly, cellOps, opsToPath } from './geom';
 import { packRadii } from './core/pack';
+import { Delaunay } from 'd3-delaunay';
 import { getModel, makeView, project, depthBuffer, visibleAt, raycast, closestPoint, Model } from './core/space';
 import { AN, freeze, poseAt } from './anim';
 import { imageSampler } from './core/imagemask';
@@ -126,6 +127,32 @@ function pointValues() {
   return t;
 }
 
+/** Grow-until-touching among the balls only (painted placement): they touch each other, not the points without a ball.
+ *  A ball alone in its area grows to Max radius, or to the typical ball spacing when there is no limit. */
+function packPainted(rate: Float64Array, three: boolean, pxu: number, persp: (i: number) => number) {
+  const { pts, graph } = S.G, n = pts.length, out = new Float64Array(n);
+  const idx: number[] = []; for (let i = 0; i < n; i++) if (pts[i].b) idx.push(i);
+  const m = idx.length; if (!m) return out;
+  const X = graph.X, Y = graph.Y;
+  const sx = new Float64Array(m), sy = new Float64Array(m), sz = three ? new Float64Array(m) : undefined, sr = new Float64Array(m);
+  idx.forEach((i, k) => { sx[k] = three ? graph.X3[i] : X[i]; sy[k] = three ? graph.Y3[i] : Y[i]; if (sz) sz[k] = graph.Z3[i]; sr[k] = rate[i]; });
+  // neighbour candidates: Delaunay of the balls as they sit on the canvas
+  const del: number[] = [];
+  if (m > 1) {
+    const d = Delaunay.from(idx.map((i) => [X[i], Y[i]]));
+    for (let t = 0; t < d.triangles.length; t += 3) for (let e = 0; e < 3; e++) { const a = d.triangles[t + e], b = d.triangles[t + ((e + 1) % 3)]; if (a < b) del.push(a, b); }
+    if (!d.triangles.length) for (let k = 1; k < m; k++) del.push(k - 1, k); // all in a line
+  }
+  const cap = P.cMaxR > 0 ? P.cMaxR / pxu : Infinity;
+  const r = packRadii(sx, sy, del, P.cGap / pxu, sr, cap, sz);
+  if (m === 1 || !isFinite(cap)) { // lone balls: a size that fits in with the others
+    const s = Array.from(r).filter((v) => v > 0).sort((a, b) => a - b), med = s[s.length >> 1] || P.cSize / pxu;
+    for (let k = 0; k < m; k++) if (!r[k]) r[k] = med;
+  }
+  idx.forEach((i, k) => { out[i] = r[k] * (three ? pxu * persp(i) : 1); });
+  return out;
+}
+
 const LEVELS = 10; // highlight steps, so animated colours share a few paths
 function computeLook() {
   const { pts, graph } = S.G, n = pts.length, { X, Y, faces, edges, edgeKind, nn, deg } = graph;
@@ -157,15 +184,19 @@ function computeLook() {
     const nnPx = (i: number) => nn[i] * pxu * persp(i);
     // isolated points have a far nearest neighbour; cap so they don't get giant circles
     const sortedNN = Array.from({ length: n }, (_, i) => nnPx(i)).filter((v) => v > 0).sort((x, y) => x - y), cap = (sortedNN[sortedNN.length >> 1] || P.cSize * 2) * 2;
+    // painted placement: only points given a ball with the ball brush get a circle
+    const painted = P.cPlace === 'painted', ball = (i: number) => !painted || !!pts[i].b;
     let packed: Float64Array | null = null;
     if (P.cSizeMode === 'pack' && !AN.on) {
       const rate = new Float64Array(n);
       for (let i = 0; i < n; i++) rate[i] = Math.max(0.15, 1 + P.cGrowVar * (pts[i].r * 2 - 1));
-      if (three) { packed = packRadii(graph.X3!, graph.Y3!, graph.del, P.cGap / pxu, rate, P.cMaxR > 0 ? P.cMaxR / pxu : Infinity, graph.Z3!); for (let i = 0; i < n; i++) packed[i] *= pxu * persp(i); }
+      if (painted) packed = packPainted(rate, three, pxu, persp);
+      else if (three) { packed = packRadii(graph.X3!, graph.Y3!, graph.del, P.cGap / pxu, rate, P.cMaxR > 0 ? P.cMaxR / pxu : Infinity, graph.Z3!); for (let i = 0; i < n; i++) packed[i] *= pxu * persp(i); }
       else packed = packRadii(X, Y, graph.del, P.cGap, rate, P.cMaxR > 0 ? P.cMaxR : Infinity);
       if (n === 1) packed[0] = P.cMaxR || P.cSize;
     }
     for (let i = 0; i < n; i++) {
+      if (!ball(i)) continue;
       let r: number;
       if (AN.on && AD.rad && AD.rad.length === n) r = AD.rad[i]; // animating: sizes stay as designed
       else if (packed) r = packed[i];

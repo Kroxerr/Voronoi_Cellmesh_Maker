@@ -87,10 +87,10 @@ export function pushAt(x: number, y: number, dx: number, dy: number, r: number, 
   return moved;
 }
 
-/** Mark (or unmark) points under the brush for the markers layer. */
-export function markAt(x: number, y: number, r: number, on: boolean) {
+/** Mark (or unmark) points under the brush: `m` for the markers layer, `b` for balls (circles on painted points). */
+export function markAt(x: number, y: number, r: number, on: boolean, key: 'm' | 'b' = 'm') {
   let changed = 0;
-  for (const p of S.points) if ((p.x - x) ** 2 + (p.y - y) ** 2 <= r * r && !!p.m !== on) { p.m = on ? 1 : 0; changed++; }
+  for (const p of S.points) if ((p.x - x) ** 2 + (p.y - y) ** 2 <= r * r && !!p[key] !== on) { p[key] = on ? 1 : 0; changed++; }
   return changed;
 }
 
@@ -188,9 +188,9 @@ export function pushAt3(m: Model, V: View, depth: any, x: number, y: number, dx:
   }
   return moved;
 }
-export function markAt3(V: View, depth: any, x: number, y: number, r: number, on: boolean) {
+export function markAt3(V: View, depth: any, x: number, y: number, r: number, on: boolean, key: 'm' | 'b' = 'm') {
   let changed = 0;
-  for (const [p] of under3(V, depth, x, y, r)) if (!!p.m !== on) { p.m = on ? 1 : 0; changed++; }
+  for (const [p] of under3(V, depth, x, y, r)) if (!!p[key] !== on) { p[key] = on ? 1 : 0; changed++; }
   return changed;
 }
 export function addPoint3(m: Model, V: View, x: number, y: number) {

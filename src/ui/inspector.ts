@@ -287,6 +287,8 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
   ] },
   { id: 'circles', title: 'Circles', items: [
     { t: 'check', k: 'cOn', label: 'Circles on points', dirty: LK },
+    { t: 'select', k: 'cPlace', label: 'Placement', opts: [['all', 'Every point'], ['painted', 'Painted with the ball brush']], dirty: LK, show: () => P.cOn, title: 'Every point gets a circle, or only the points you paint with the ball brush (C). With Grow until touching, painted balls grow until they touch each other.' },
+    { t: 'buttons', items: [['Ball brush', () => A.setTool('ball')], ['Clear painted', () => { if (!S.points.some((p) => p.b)) return; snapshot(); S.points.forEach((p) => (p.b = 0)); inval(LOOK); touch(); }]], show: () => P.cOn && P.cPlace === 'painted' },
     { t: 'select', k: 'cSizeMode', label: 'Size', opts: [['pack', 'Grow until touching'], ['fit', 'Fit to spacing'], ['fixed', 'Fixed'], ['degree', 'By number of links'], ['tone', 'By image tone']], dirty: LK, show: () => P.cOn },
     { t: 'range', k: 'cGap', label: 'Gap', min: 0, max: 60, step: 0.5, dirty: LK, show: () => P.cOn && P.cSizeMode === 'pack', title: 'Minimum space left between touching circles.' },
     { t: 'range', k: 'cGrowVar', label: 'Growth variation', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.cOn && P.cSizeMode === 'pack', title: 'Circles grow at different speeds, so sizes vary more. 0 grows them all equally.' },

@@ -133,10 +133,10 @@ export function paintViewport(ctx: CanvasRenderingContext2D) {
     ctx.fillStyle = 'rgba(13,153,255,.08)'; ctx.strokeStyle = UI.accent; ctx.lineWidth = 1;
     ctx.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.strokeRect(a[0] + 0.5, a[1] + 0.5, b[0] - a[0], b[1] - a[1]);
   }
-  if (['brush', 'erase', 'push', 'mark'].includes(S.tool) && S.hover) {
+  if (['brush', 'erase', 'push', 'mark', 'ball'].includes(S.tool) && S.hover) {
     const size = S.tool === 'brush' ? (P.bMode === 'line' ? Math.max(P.bSize * P.bVar, 8) : P.bSize) : S.tool === 'erase' ? P.eraseSize : S.tool === 'push' ? P.pushSize : P.markSize;
     const [sx, sy] = w2s(S.hover[0], S.hover[1]), r = (size / 2) * cam.s;
-    const col = S.tool === 'brush' ? groupById(S.activeGroup)?.color || UI.accent : S.tool === 'erase' ? UI.s6 : S.tool === 'mark' ? UI.s5 : UI.accent;
+    const col = S.tool === 'brush' ? groupById(S.activeGroup)?.color || UI.accent : S.tool === 'erase' ? UI.s6 : S.tool === 'mark' ? UI.s5 : S.tool === 'ball' ? UI.s4 : UI.accent;
     ctx.beginPath(); ctx.arc(sx, sy, Math.max(r, 3), 0, TAU);
     ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 3; ctx.stroke();
     ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();

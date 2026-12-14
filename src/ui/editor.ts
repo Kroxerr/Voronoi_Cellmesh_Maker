@@ -25,6 +25,7 @@ const TOOL_ICONS: Record<string, string> = {
   select: '<path d="M5 3.5l12.5 7-5.3 1.4L9.6 17z"/>',
   add: '<circle cx="12" cy="12" r="2.6"/><path d="M12 3.5v4M12 16.5v4M3.5 12h4M16.5 12h4"/>',
   push: '<path d="M4 12h11"/><path d="M11 7l5 5-5 5"/><circle cx="19" cy="12" r="1.6"/><path d="M4 7.5h3M4 16.5h3"/>',
+  ball: '<circle cx="9" cy="9" r="5"/><circle cx="16.5" cy="7" r="2"/><path d="M15 15l5 5M17.5 20H20v-2.5"/>',
   mark: '<rect x="5" y="5" width="9" height="9" rx="1" transform="rotate(-8 9.5 9.5)"/><path d="M15 15l5 5M17.5 20H20v-2.5"/>',
   pin: '<circle cx="12" cy="9" r="4.5"/><path d="M12 13.5V21"/><circle cx="12" cy="9" r="1.2" fill="currentColor"/>',
   path: '<circle cx="17" cy="7" r="3.5"/><path d="M3.5 20c3-1 4.5-4 6-7.5s3.5-4.5 4.5-4.5" stroke-dasharray="2.5 2.5"/>',
@@ -32,8 +33,8 @@ const TOOL_ICONS: Record<string, string> = {
   text: '<path d="M5 7V4.5h14V7M12 4.5v15M9 19.5h6"/>',
   pan: '<path d="M8 12V6a1.5 1.5 0 013 0v5V4.5a1.5 1.5 0 013 0V11V6a1.5 1.5 0 013 0v7a6 6 0 01-6 6h-1a6 6 0 01-5-3l-2.5-4a1.4 1.4 0 012.3-1.6z"/>',
 };
-const TOOLS: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['select', 'Select and move', 'V'], ['add', 'Add single point', 'A'], ['text', 'Text', 'T'], ['pan', 'Hand', 'H']];
-const TOOLS3: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['orbit', 'Orbit (Shift moves)', 'O'], ['add', 'Add single point', 'A'], ['text', 'Text', 'T'], ['pan', 'Hand', 'H']];
+const TOOLS: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['ball', 'Paint balls', 'C'], ['select', 'Select and move', 'V'], ['add', 'Add single point', 'A'], ['text', 'Text', 'T'], ['pan', 'Hand', 'H']];
+const TOOLS3: [string, string, string][] = [['brush', 'Paint points', 'B'], ['erase', 'Erase points', 'E'], ['push', 'Push points', 'P'], ['mark', 'Paint markers', 'M'], ['ball', 'Paint balls', 'C'], ['orbit', 'Orbit (Shift moves)', 'O'], ['add', 'Add single point', 'A'], ['text', 'Text', 'T'], ['pan', 'Hand', 'H']];
 const ANIM_TOOLS: [string, string, string][] = [['pin', 'Pin points', 'P'], ['path', 'Draw ball path (Push)', 'D'], ['pan', 'Hand', 'H']];
 
 export function mountEditor(root: HTMLElement, files: FileOps) {
@@ -145,6 +146,12 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   function setTool(t: string) {
     S.tool = t;
     if (t === 'mark' && (!P.mkOn || P.mkPlace === 'random')) { P.mkOn = true; if (P.mkPlace === 'random') P.mkPlace = 'both'; syncInspector(); inval(LOOK); }
+    // the ball brush only means something when circles go on painted points
+    if (t === 'ball' && (!P.cOn || P.cPlace !== 'painted')) {
+      const had = P.cOn && P.cPlace === 'all';
+      P.cOn = true; P.cPlace = 'painted'; syncInspector(); inval(LOOK);
+      if (had) toast('Circles now show only on points you paint with the ball brush. Circles › Placement switches back.');
+    }
     toolbar.querySelectorAll('.tool').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.tool === t)));
     if (t !== 'select' && S.sel.size) S.sel.clear();
     renderHint(); updateChrome(); inval(PAINT, false);
@@ -167,6 +174,9 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       hint.innerHTML = `<label>Size <input type="range" id="hb-u" min="20" max="800" value="${P.pushSize}"></label><label>Strength <input type="range" id="hb-us" min="5" max="100" value="${Math.round(P.pushStrength * 100)}"></label><span><b>Drag</b> to push points along</span>`;
       (hint.querySelector('#hb-u') as HTMLInputElement).oninput = (e) => { P.pushSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
       (hint.querySelector('#hb-us') as HTMLInputElement).oninput = (e) => { P.pushStrength = +(e.target as HTMLInputElement).value / 100; syncInspector(); };
+    } else if (t === 'ball') {
+      hint.innerHTML = `<label>Size <input type="range" id="hb-c" min="4" max="600" value="${P.markSize}"></label><span><b>Drag</b> over points to give them a ball · <b>Alt</b> removes</span>`;
+      (hint.querySelector('#hb-c') as HTMLInputElement).oninput = (e) => { P.markSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
     } else if (t === 'mark') {
       hint.innerHTML = `<label>Size <input type="range" id="hb-m" min="4" max="600" value="${P.markSize}"></label><span><b>Drag</b> over points to give them a marker · <b>Alt</b> removes</span>`;
       (hint.querySelector('#hb-m') as HTMLInputElement).oninput = (e) => { P.markSize = +(e.target as HTMLInputElement).value; syncInspector(); inval(PAINT, false); };
@@ -209,14 +219,14 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     if (S.mode === 'animate') return;
     if (t === 'text') { e.preventDefault(); textDown(wx, wy); return; }
     // SVG layers only show their file: nothing on them is painted, moved or erased
-    if (S.obj.kind === 'svg') { if (['brush', 'erase', 'push', 'mark', 'add', 'select'].includes(t)) toast('SVG layers can’t be edited here. Pick a mesh in Objects to paint.'); return; }
+    if (S.obj.kind === 'svg') { if (['brush', 'erase', 'push', 'mark', 'ball', 'add', 'select'].includes(t)) toast('SVG layers can’t be edited here. Pick a mesh in Objects to paint.'); return; }
     if (is3D()) { down3(t, e, wx, wy); return; }
     if ((t === 'brush' && e.altKey) || t === 'erase') {
       snapshot(); const only = e.shiftKey ? S.activeGroup : undefined, tested = new Set<number>();
       S.drag = { kind: 'erase', only, tested }; if (eraseAt(wx, wy, P.eraseSize / 2, P.eraseStrength, tested, only)) inval(BUILD); updateChrome(); return;
     }
     if (t === 'push') { snapshot(); S.drag = { kind: 'push', lx: wx, ly: wy }; return; }
-    if (t === 'mark') { snapshot(); S.drag = { kind: 'mark', on: !e.altKey }; if (markAt(wx, wy, P.markSize / 2, !e.altKey)) inval(LOOK); return; }
+    if (t === 'mark' || t === 'ball') { const key = t === 'ball' ? 'b' : 'm'; snapshot(); S.drag = { kind: 'mark', key, on: !e.altKey }; if (markAt(wx, wy, P.markSize / 2, !e.altKey, key)) inval(LOOK); return; }
     if (t === 'brush') { snapshot(); S.drag = { kind: 'paint', stroke: new Stroke(wx, wy, pressureOf(e)) }; inval(BUILD); updateChrome(); return; }
     if (t === 'select') {
       const hp = hit(wx, wy);
@@ -233,8 +243,8 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   cv.addEventListener('pointermove', (e) => {
     const [sx, sy] = evPos(e), [wx, wy] = s2w(sx, sy), drag = S.drag;
     S.hover = [wx, wy];
-    if (['brush', 'erase', 'push', 'mark'].includes(S.tool)) inval(PAINT, false);
-    if (!drag) { cv.style.cursor = S.spaceDown || S.tool === 'pan' || S.tool === 'orbit' ? 'grab' : S.tool === 'text' && S.mode === 'design' ? (textAt(wx, wy) ? 'move' : 'text') : S.tool === 'select' && hit(wx, wy) ? 'move' : S.tool === 'add' ? 'crosshair' : ['brush', 'erase', 'push', 'mark'].includes(S.tool) ? 'none' : 'default'; return; }
+    if (['brush', 'erase', 'push', 'mark', 'ball'].includes(S.tool)) inval(PAINT, false);
+    if (!drag) { cv.style.cursor = S.spaceDown || S.tool === 'pan' || S.tool === 'orbit' ? 'grab' : S.tool === 'text' && S.mode === 'design' ? (textAt(wx, wy) ? 'move' : 'text') : S.tool === 'select' && hit(wx, wy) ? 'move' : S.tool === 'add' ? 'crosshair' : ['brush', 'erase', 'push', 'mark', 'ball'].includes(S.tool) ? 'none' : 'default'; return; }
     if (drag.kind === 'pan') { S.cam.x = drag.cx + sx - drag.sx; S.cam.y = drag.cy + sy - drag.sy; inval(PAINT, false); }
     else if (drag.kind === 'textmove') {
       if (!drag.moved && Math.hypot(wx - drag.x0, wy - drag.y0) * S.cam.s < 4) return;
@@ -251,7 +261,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       inval(BUILD);
     } else if (drag.kind === 'erase') { if (eraseAt(wx, wy, P.eraseSize / 2, P.eraseStrength, drag.tested, drag.only)) inval(BUILD); }
     else if (drag.kind === 'push') { if (pushAt(wx, wy, wx - drag.lx, wy - drag.ly, P.pushSize / 2, P.pushStrength)) inval(BUILD); drag.lx = wx; drag.ly = wy; }
-    else if (drag.kind === 'mark') { if (markAt(wx, wy, P.markSize / 2, drag.on)) inval(LOOK); }
+    else if (drag.kind === 'mark') { if (markAt(wx, wy, P.markSize / 2, drag.on, drag.key)) inval(LOOK); }
     else if (drag.kind === 'move') {
       if (!drag.moved) { snapshot(); drag.moved = true; }
       const dx = wx - drag.wx, dy = wy - drag.wy; drag.wx = wx; drag.wy = wy;
@@ -303,7 +313,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       S.drag = { kind: 'erase3', only, tested }; if (eraseAt3(V, Z, wx, wy, P.eraseSize / 2, P.eraseStrength, tested, only)) inval(BUILD); updateChrome(); return;
     }
     if (t === 'push') { snapshot(); S.drag = { kind: 'push3', lx: wx, ly: wy }; return; }
-    if (t === 'mark') { snapshot(); S.drag = { kind: 'mark3', on: !e.altKey }; if (markAt3(V, Z, wx, wy, P.markSize / 2, !e.altKey)) inval(LOOK); return; }
+    if (t === 'mark' || t === 'ball') { const key = t === 'ball' ? 'b' : 'm'; snapshot(); S.drag = { kind: 'mark3', key, on: !e.altKey }; if (markAt3(V, Z, wx, wy, P.markSize / 2, !e.altKey, key)) inval(LOOK); return; }
     if (t === 'brush') { snapshot(); S.drag = { kind: 'paint3', stroke: new Stroke3(m, V, wx, wy, pressureOf(e)) }; inval(BUILD); updateChrome(); return; }
     if (t === 'add') { snapshot(); if (addPoint3(m, V, wx, wy)) { inval(BUILD); updateChrome(); } else S.undo.pop(); }
   }
@@ -328,7 +338,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       if (drag.stroke.added !== before) buildSoon(drag);
     } else if (drag.kind === 'erase3') { if (eraseAt3(V, Z, wx, wy, P.eraseSize / 2, P.eraseStrength, drag.tested, drag.only)) buildSoon(drag); }
     else if (drag.kind === 'push3') { if (pushAt3(m, V, Z, wx, wy, wx - drag.lx, wy - drag.ly, P.pushSize / 2, P.pushStrength)) buildSoon(drag); drag.lx = wx; drag.ly = wy; }
-    else if (drag.kind === 'mark3') { if (markAt3(V, Z, wx, wy, P.markSize / 2, drag.on)) inval(LOOK); }
+    else if (drag.kind === 'mark3') { if (markAt3(V, Z, wx, wy, P.markSize / 2, drag.on, drag.key)) inval(LOOK); }
   }
 
   /* ---------- text objects ---------- */
@@ -430,13 +440,13 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSel(); return; }
     if (k === 'escape') { S.sel.clear(); emit(); inval(PAINT, false); return; }
-    const map: Record<string, string> = is3D() ? { b: 'brush', e: 'erase', p: 'push', m: 'mark', o: 'orbit', a: 'add', t: 'text', h: 'pan' } : { b: 'brush', e: 'erase', p: 'push', m: 'mark', v: 'select', a: 'add', t: 'text', h: 'pan' };
+    const map: Record<string, string> = is3D() ? { b: 'brush', e: 'erase', p: 'push', m: 'mark', c: 'ball', o: 'orbit', a: 'add', t: 'text', h: 'pan' } : { b: 'brush', e: 'erase', p: 'push', m: 'mark', c: 'ball', v: 'select', a: 'add', t: 'text', h: 'pan' };
     if (map[k]) { setTool(map[k]); return; }
     if (k === '[' || k === ']') {
       const f = k === '[' ? 0.85 : 1.18;
       if (S.tool === 'erase') P.eraseSize = clamp(Math.round(P.eraseSize * f), 10, 600);
       else if (S.tool === 'push') P.pushSize = clamp(Math.round(P.pushSize * f), 20, 800);
-      else if (S.tool === 'mark') P.markSize = clamp(Math.round(P.markSize * f), 4, 600);
+      else if (S.tool === 'mark' || S.tool === 'ball') P.markSize = clamp(Math.round(P.markSize * f), 4, 600);
       else P.bSize = clamp(Math.round(P.bSize * f), 10, 800);
       syncInspector(); renderHint(); inval(PAINT, false);
     }

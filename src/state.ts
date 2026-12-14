@@ -13,6 +13,8 @@ export const PAINT = 1, LOOK = 2, BUILD = 3;
 
 /** A painted point: position, colour group, and a random seed `r` used for size variation. */
 export interface Pt { x: number; y: number; id: number; g: number; r: number; m?: number; pin?: number;
+  /** 1 for points given a ball with the ball brush (circles placed on painted points only) */
+  b?: number;
   /** 3D objects: position on the model (model space, unit size) and the surface normal there */
   z?: number; nx?: number; ny?: number; nz?: number;
   /** Text objects: 1 for points generated from the text (replaced when the text changes) */
@@ -31,7 +33,7 @@ export const DEFAULTS = {
   reach: 1.9, maxEdge: 0, sliver: 14, crossGroups: true, loose: true, bridges: false, bridgeReach: 6,
   quadAmt: 0.6, pentAmt: 0.2, mergeChaos: 0.2, seed: 7, relax: 0,
   // circles
-  cOn: true, cSizeMode: 'fit', cSize: 10, cFit: 0.75, cVar: 0.35, cGap: 4, cMaxR: 0, cGrowVar: 0.3, cColorMode: 'group', cColor: '#1e1e1e', cAlpha: 0.9, cBlend: 'source-over', cRing: 0, cOrder: 'below',
+  cOn: true, cPlace: 'all', cSizeMode: 'fit', cSize: 10, cFit: 0.75, cVar: 0.35, cGap: 4, cMaxR: 0, cGrowVar: 0.3, cColorMode: 'group', cColor: '#1e1e1e', cAlpha: 0.9, cBlend: 'source-over', cRing: 0, cOrder: 'below',
   // lines
   lOn: true, lColorMode: 'solid', lColor: '#1e1e1e', lWidth: 1.25, lAlpha: 1, lBridgeDash: true,
   // faces
