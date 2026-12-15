@@ -2,7 +2,7 @@
 // Everything a project needs travels inside the file: pictures of image objects, SVG layers and imported 3D models are embedded,
 // and so are font files loaded for text objects and for the vertex numbers (base64), so a project opens the same anywhere.
 // Version 2 files (one mesh per document) open as a document with a single 2D object.
-import { S, DEFAULTS, BUILD, DOC_KEYS, OBJ_KEYS, inval, newGroups, makeObject, syncObj, setActive, clone, Obj } from './state';
+import { S, DEFAULTS, BUILD, DOC_KEYS, OBJ_KEYS, inval, settingsSaved, newGroups, makeObject, syncObj, setActive, clone, Obj } from './state';
 import { parseSvg, labelFont, useFontFile } from './markers';
 import { prepareTextObjects, textFontFile, loadTextFont } from './text';
 import { prepareSvg } from './core/svglayer';
@@ -112,7 +112,7 @@ export async function deserialize(text: string, path: string | null, fileName: s
   if (!S.objects.length) S.objects.push(makeObject('2d'));
   const act = S.objects[Math.max(0, Math.min(S.objects.length - 1, data.active ?? 0))];
   setActive(act.id);
-  S.sel.clear(); S.undo.length = 0; S.redo.length = 0;
+  S.sel.clear(); S.undo.length = 0; S.redo.length = 0; settingsSaved();
   S.name = data.name || fileName.replace(/\.cellmesh$/i, '');
   S.filePath = path; S.modified = false;
   inval(BUILD, false);

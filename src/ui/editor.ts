@@ -1,5 +1,5 @@
 // Editor screen: top bar, floating tool bar, painting and point editing, stats, empty state and properties panel.
-import { S, inval, touch, snapshot, undo, redo, emit, onChange, addGroup, groupById, withObject, is3D, makeObject, addObject, setActive, syncObj, BUILD, LOOK, PAINT } from '../state';
+import { S, inval, touch, snapshot, undo, redo, noteSettings, emit, onChange, addGroup, groupById, withObject, is3D, makeObject, addObject, setActive, syncObj, BUILD, LOOK, PAINT } from '../state';
 import { textBounds, regenText, moveLoaded } from '../text';
 import { compute, computeAll, invalAll, objModel } from '../engine';
 import { AN, freeze, thaw } from '../anim';
@@ -43,7 +43,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   const cv = h('canvas', { 'aria-label': 'Canvas' }) as HTMLCanvasElement;
   const ctx = cv.getContext('2d')!;
   const menuBtn = h('button', { class: 'menu-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Main menu', html: `<img src="${import.meta.env.BASE_URL}icon.png" alt="Cellmesh"><svg viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg>` });
-  const doUndo = (r = false) => { const id = S.activeId, n = S.objects.length; r ? redo() : undo(); invalAll(BUILD); if (S.activeId !== id || S.objects.length !== n) A.objectChanged(); };
+  const doUndo = (r = false) => { const id = S.activeId, n = S.objects.length; r ? redo() : undo(); invalAll(BUILD); if (S.activeId !== id || S.objects.length !== n) A.objectChanged(); syncInspector(); updateChrome(); };
   const undoBtn = h('button', { class: 'icon-btn', type: 'button', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', html: icon('undo'), onclick: () => doUndo() });
   const redoBtn = h('button', { class: 'icon-btn', type: 'button', title: 'Redo (Ctrl+Shift+Z)', 'aria-label': 'Redo', html: icon('redo'), onclick: () => doUndo(true) });
   const nameInp = h('input', { 'aria-label': 'Document name', spellcheck: 'false' }) as HTMLInputElement;
@@ -487,11 +487,15 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   const offChange = onChange(() => { updateChrome(); syncInspector(); });
 
   /* ---------- frame loop ---------- */
-  let raf = 0, alive = true;
+  let raf = 0, alive = true, pointersDown = 0;
+  const onPDown = () => { pointersDown++; }, onPUp = () => { pointersDown = 0; };
+  window.addEventListener('pointerdown', onPDown, true); window.addEventListener('pointerup', onPUp, true); window.addEventListener('pointercancel', onPUp, true);
   let lastT = performance.now();
   function frame() {
     if (!alive) return;
     const now = performance.now(), dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+    // settings changes become undo steps once they settle (not while a slider or colour is still being dragged)
+    if (!exporting) noteSettings(false, pointersDown > 0 || !!S.drag);
     if (S.mode === 'animate' && AN.playing && !exporting) { AN.t = (AN.t + dt) % Math.max(0.5, P.aLoop); invalAll(LOOK); }
     if (S.mode === 'animate' && (S.dirty || AN.playing)) syncPlaybar();
     if (S.dirty || S.objects.some((o) => o !== S.obj && o.dirty)) {
@@ -648,5 +652,5 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
   updateChrome();
   raf = requestAnimationFrame(frame);
 
-  return () => { closeTextEdit(); if (AN.on) { for (const o of S.objects) withObject(o, () => thaw()); AN.on = false; } S.mode = 'design'; alive = false; offChange(); cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); };
+  return () => { closeTextEdit(); if (AN.on) { for (const o of S.objects) withObject(o, () => thaw()); AN.on = false; } S.mode = 'design'; alive = false; offChange(); cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('pointerdown', onPDown, true); window.removeEventListener('pointerup', onPUp, true); window.removeEventListener('pointercancel', onPUp, true); };
 }
