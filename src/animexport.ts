@@ -108,11 +108,12 @@ export async function exportMP4(scale: number, progress: (f: number) => void, ca
   const sx = c.width / P.W, fps = P.aFps, n = frameCount(), us = 1e6 / fps;
   const cfg = await pickAvc(c.width, c.height, Math.round(P.aMbps * 1e6), fps);
   if (!cfg) return `This browser can't encode an MP4 at ${c.width} × ${c.height}. Try a smaller scale, or export WebM or PNG frames.`;
-  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: c.width, height: c.height, frameRate: fps }, fastStart: 'in-memory' });
-  let fail: Error | null = null, desc: Uint8Array | null = null, codec = '';
+  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: c.width, height: c.height, frameRate: fps }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+  let fail: Error | null = null, desc: Uint8Array | null = null, codec = '', sent = 0;
   // The encoder gives Annex B (start-code) H.264; MP4 wants length-prefixed samples plus an avcC box built from
   // the SPS and PPS. Doing this here works in every browser: Firefox gives no decoderConfig with its chunks.
   const output = (chunk: EncodedVideoChunk) => {
+    if (sent === 0 && chunk.type !== 'key') return; // a stream must open on a key frame
     const buf = new Uint8Array(chunk.byteLength); chunk.copyTo(buf);
     const nals = splitAnnexB(buf), keep: Uint8Array[] = [];
     for (const u of nals) {
@@ -126,7 +127,8 @@ export async function exportMP4(scale: number, progress: (f: number) => void, ca
     const out = new Uint8Array(n), dv = new DataView(out.buffer); let o = 0;
     for (const u of keep) { dv.setUint32(o, u.length); out.set(u, o + 4); o += 4 + u.length; }
     const meta = { decoderConfig: { codec, codedWidth: c.width, codedHeight: c.height, description: desc, colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } } } as EncodedVideoChunkMetadata;
-    muxer.addVideoChunkRaw(out, chunk.type, chunk.timestamp, chunk.duration ?? Math.round(us), meta);
+    // Number the samples ourselves: Firefox's encoder hands back timestamps that don't start at 0.
+    muxer.addVideoChunkRaw(out, chunk.type, Math.round(sent * us), Math.round(us), meta); sent++;
   };
   const enc = new VideoEncoder({ output: (chunk) => { try { output(chunk); } catch (e) { fail = e as Error; } }, error: (e) => { fail = e as Error; } });
   enc.configure(cfg);
