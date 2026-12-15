@@ -287,7 +287,7 @@ function pushFrames() {
     }
     // keep every cell the right way round, so no joint is ever shoved across a line
     let front = 0; for (const bl of ballsAt(f * dt)) front = Math.max(front, nearestOnPath(pp, bl[0], bl[1]).s + R * 0.4);
-    if (f * dt >= T) front = Infinity;
+    if (f * dt >= T) front = OPEN;
     ks.solve(x, y, fixed, front); ks.settle(x, y, front);
     save(f);
   }
@@ -295,16 +295,18 @@ function pushFrames() {
   const K = Math.max(2, Math.ceil(Math.max(0.05, P.aBack) * loop * fps)), ret = new Float32Array((K + 1) * n * 2);
   const sx = Float64Array.from(x), sy = Float64Array.from(y), keep = (k: number) => { const o = k * n * 2; for (let i = 0; i < n; i++) { ret[o + 2 * i] = x[i]; ret[o + 2 * i + 1] = y[i]; } };
   keep(0);
+  // the frame of the return at which each line joining the two sides is drawn again (K: at the very end)
+  const join = new Int32Array(S.G.graph.edges.length >> 1).fill(K);
   for (let k = 1; k <= K; k++) {
     const h = easeInOut(Math.min(1, k / (K * 0.9)));
     for (let i = 0; i < n; i++) { x[i] = sx[i] + (RX[i] - sx[i]) * h; y[i] = sy[i] + (RY[i] - sy[i]) * h; }
-    if (k < K) ks.settle(x, y, Infinity); else { x.set(RX); y.set(RY); }
+    if (k < K) { ks.settle(x, y, OPEN); ks.rejoin(x, y, k, join); } else { x.set(RX); y.set(RY); }
     keep(k);
   }
   // where along the path each line joining the two sides crosses it (-1: the line stays on one side)
   const E = S.G.graph.edges, tear = new Float64Array(E.length >> 1).fill(-1);
   for (let e = 0; e < tear.length; e++) { const a = E[2 * e], b = E[2 * e + 1]; if (sideOf[a] !== sideOf[b]) tear[e] = nearestOnPath(pp, (RX[a] + RX[b]) / 2, (RY[a] + RY[b]) / 2).s; }
-  const pf = { frames, F, T, ret, K, tear };
+  const pf = { frames, F, T, ret, K, tear, join };
   AD.cache.pfKey = key; AD.cache.pf = pf;
   return pf;
 }
@@ -341,6 +343,23 @@ function keepShape(g: { faces: number[][]; del: number[]; edges: number[] }, RX:
       goal.push(A0 * 0.3); tAt.push(at(a, b, c));
     }
   }
+  // every corner of a cell stays convex: its inner angle stays under 180°, aiming for at most 180 - CORNER
+  // degrees, so no joint dents into its own cell. Corners already bent inward in the design are left alone.
+  const C: number[] = [], cSin: number[] = [], cAt: number[] = [], sinMin = Math.sin((CORNER * Math.PI) / 180);
+  for (const F of g.faces) {
+    const k = F.length; if (k < 3) continue;
+    let sg = 0; for (let i = 1; i < k - 1; i++) sg += area(F[0], F[i], F[i + 1], RX, RY);
+    for (let i = 0; i < k; i++) {
+      let a = F[(i + k - 1) % k], v = F[i], b = F[(i + 1) % k];
+      if (sg < 0) { const t = a; a = b; b = t; }
+      const la = Math.hypot(RX[v] - RX[a], RY[v] - RY[a]), lb = Math.hypot(RX[b] - RX[v], RY[b] - RY[v]); if (la < 1e-9 || lb < 1e-9) continue;
+      const s0 = (2 * area(a, v, b, RX, RY)) / (la * lb); if (s0 <= 1e-4) continue;
+      C.push(a, v, b); cSin.push(Math.min(sinMin, s0 * 0.9)); cAt.push(at(a, v, b));
+    }
+  }
+  const cornerMap = new Map<number, number[]>();
+  for (let t = 0, q = 0; t < C.length; t += 3, q++) for (const [u, v] of [[C[t], C[t + 1]], [C[t + 1], C[t + 2]]]) { const kk = Math.min(u, v) * 1048576 + Math.max(u, v); (cornerMap.get(kk) || cornerMap.set(kk, []).get(kk)!).push(q); }
+  const cornersOf = (u: number, v: number) => cornerMap.get(Math.min(u, v) * 1048576 + Math.max(u, v)) || [];
   // lines that must never cross: every drawn line, until it tears
   const L: number[] = [], lAt: number[] = [];
   for (let k = 0; k < g.edges.length; k += 2) { L.push(g.edges[k], g.edges[k + 1]); lAt.push(at(g.edges[k], g.edges[k + 1])); }
@@ -388,8 +407,41 @@ function keepShape(g: { faces: number[][]; del: number[]; edges: number[] }, RX:
           const l = need / den;
           x[a] += wa * l * gax; y[a] += wa * l * gay; x[b] += wb * l * gbx; y[b] += wb * l * gby; x[c] += wc * l * gcx; y[c] += wc * l * gcy;
         }
+        for (let t = 0, q = 0; t < C.length; t += 3, q++) {
+          if (cAt[q] <= front) continue;
+          const a = C[t], b = C[t + 1], c = C[t + 2];
+          const need = 0.5 * cSin[q] * Math.hypot(x[b] - x[a], y[b] - y[a]) * Math.hypot(x[c] - x[b], y[c] - y[b]) - area(a, b, c, x, y);
+          if (need <= 1e-9) continue;
+          nbad++;
+          const gax = 0.5 * (y[b] - y[c]), gay = 0.5 * (x[c] - x[b]), gbx = 0.5 * (y[c] - y[a]), gby = 0.5 * (x[a] - x[c]), gcx = 0.5 * (y[a] - y[b]), gcy = 0.5 * (x[b] - x[a]);
+          const wa = fixed[a] ? 0 : 1, wb = fixed[b] ? 0 : 1, wc = fixed[c] ? 0 : 1;
+          const den = wa * (gax * gax + gay * gay) + wb * (gbx * gbx + gby * gby) + wc * (gcx * gcx + gcy * gcy); if (den < 1e-12) continue;
+          const l = need / den;
+          x[a] += wa * l * gax; y[a] += wa * l * gay; x[b] += wb * l * gbx; y[b] += wb * l * gby; x[c] += wc * l * gcx; y[c] += wc * l * gcy;
+        }
         if (!nbad) break;
       }
+    },
+    /**
+     * During the return: lines joining the two sides come back one by one. A cell corner across the path starts
+     * counting as soon as it is convex; a line starts once its ends are back near their designed spacing, all
+     * corners it belongs to count, and it crosses no line already drawn. From then on it is kept like any other.
+     */
+    rejoin(x: Float64Array, y: Float64Array, k: number, join: Int32Array) {
+      for (let t = 0, q = 0; t < T.length; t += 3, q++) if (tAt[q] !== Infinity && area(T[t], T[t + 1], T[t + 2], x, y) > goal[q] * 0.05) tAt[q] = Infinity;
+      for (let t = 0, q = 0; t < C.length; t += 3, q++) if (cAt[q] !== Infinity && area(C[t], C[t + 1], C[t + 2], x, y) > 0) cAt[q] = Infinity;
+      let added = 0;
+      for (let k2 = 0, e = 0; k2 < L.length; k2 += 2, e++) {
+        if (lAt[e] === Infinity) continue;
+        const a = L[k2], b = L[k2 + 1];
+        if (Math.hypot(x[b] - x[a] - RX[b] + RX[a], y[b] - y[a] - RY[b] + RY[a]) > 0.03 * Math.hypot(RX[b] - RX[a], RY[b] - RY[a])) continue;
+        if (cornersOf(a, b).some((q) => cAt[q] !== Infinity)) continue;
+        let hit = false;
+        for (let k3 = 0, f = 0; k3 < L.length && !hit; k3 += 2, f++) if (f !== e && lAt[f] === Infinity && cross(x, y, a, b, L[k3], L[k3 + 1])) hit = true;
+        if (hit) continue;
+        lAt[e] = Infinity; join[e] = k; added++;
+      }
+      return added;
     },
     /** Put back every joint that still tangles the mesh, then remember the pose. Returns how many went back. */
     settle(x: Float64Array, y: Float64Array, front: number) {
@@ -397,6 +449,7 @@ function keepShape(g: { faces: number[][]; del: number[]; edges: number[] }, RX:
       for (let it = 0; it < 200; it++) {
         bad.clear();
         for (let t = 0, q = 0; t < T.length; t += 3, q++) { if (tAt[q] <= front) continue; const a = T[t], b = T[t + 1], c = T[t + 2]; if (area(a, b, c, x, y) <= goal[q] * 0.05) bad.add(a).add(b).add(c); }
+        for (let t = 0, q = 0; t < C.length; t += 3, q++) { if (cAt[q] <= front) continue; const a = C[t], b = C[t + 1], c = C[t + 2]; if (area(a, b, c, x, y) <= 0) bad.add(a).add(b).add(c); }
         crossing(x, y, front, bad);
         let moved = 0;
         for (const v of bad) if (x[v] !== px[v] || y[v] !== py[v]) { x[v] = px[v]; y[v] = py[v]; moved++; }
@@ -408,15 +461,20 @@ function keepShape(g: { faces: number[][]; del: number[]; edges: number[] }, RX:
     },
   };
 }
+/** Stands for "the balls have passed everything": past every tear point, but short of Infinity, which marks what never tears. */
+const OPEN = 1e15;
+/** Cells stay convex while pushed: no corner opens past 180 - CORNER degrees (if the solver can manage it), never past 180. */
+const CORNER = 12;
 /** Lines that cross the stretch of path the balls have opened come apart, and so do lines stretched too far.
  *  They reconnect once their ends are back to (almost) their designed length. Uses the current canvas positions. */
-function cutLines(pp: { pts: number[][]; cum: number[] }, front: number, tear?: Float64Array) {
+function cutLines(pp: { pts: number[][]; cum: number[] }, front: number, tear?: Float64Array, joined?: (e: number) => boolean) {
   const AD = S.AD, g = S.G.graph, X = g.X, Y = g.Y, E = g.edges, m = E.length >> 1, brk = Math.max(1.02, P.aBreak), RX = AD.restX, RY = AD.restY;
   const draw = new Float32Array(m * 2), broken = new Set<number>();
   for (let e = 0; e < m; e++) {
     const a = E[2 * e], b = E[2 * e + 1], len = Math.hypot(X[b] - X[a], Y[b] - Y[a]), rest = AD.restLen[e];
     // a line joining the two sides tears once the balls have passed it and its ends have moved apart
     const torn = tear && tear[e] >= 0 && tear[e] <= front && Math.hypot(X[b] - X[a] - RX[b] + RX[a], Y[b] - Y[a] - RY[b] + RY[a]) > rest * 0.03;
+    if (joined && tear && tear[e] >= 0) { if (joined(e)) draw[2 * e + 1] = 1; else broken.add(a < b ? a * 1048576 + b : b * 1048576 + a); continue; }
     const cut = torn || len > rest * brk || (len > rest * 1.03 && crossesPath(pp, X[a], Y[a], X[b], Y[b], front));
     if (cut) broken.add(a < b ? a * 1048576 + b : b * 1048576 + a); else draw[2 * e + 1] = 1;
   }
@@ -646,7 +704,7 @@ export function poseAt(t: number) {
       cutLines(pp2, front);
     }
   } else if (mode === 'push') {
-    const { frames, F, T, ret, K, tear } = pushFrames(), tt = frac(t / loop) * loop;
+    const { frames, F, T, ret, K, tear, join } = pushFrames(), tt = frac(t / loop) * loop;
     // after the pass the mesh holds still, then eases back together over the last part of the loop
     const back = Math.max(0.05, P.aBack), home = clamp01((tt / loop - (1 - back)) / back);
     const [fs, last, fr] = home > 0 ? [ret, K, home * K] : [frames, F, Math.min(F, (tt / T) * F)];
@@ -657,7 +715,7 @@ export function poseAt(t: number) {
     const pp = pushPath();
     let front = 0;
     if (tt >= T) front = pp.len; else { for (const bl of ballsAt(tt)) front = Math.max(front, nearestOnPath(pp, bl[0], bl[1]).s); front += P.aBallR * 0.4; }
-    cutLines(pp, front, tear);
+    cutLines(pp, front, tear, home > 0 ? (e: number) => fr >= join[e] : undefined);
   } else if (mode === 'step') {
     const { w } = weights(), N = Math.max(1, Math.round(P.aBeats)) * cyc, sd = P.aSeed * 7919;
     const fb = (t / loop) * N, k = ((Math.floor(fb) % N) + N) % N, tau = frac(fb);
