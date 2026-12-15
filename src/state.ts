@@ -59,6 +59,7 @@ export const DEFAULTS = {
   aBeats: 4, aShare: 0.5, aSnap: 0.35, aOvershoot: true,               // step
   aPath: [] as number[][], aAngle: 0, aBallR: 120, aBalls: 1, aTravel: 0.45, aBack: 0.3, aBreak: 1.6, aCollide: true, aGap: 2, // push
   aBallShow: 'none', aBallColor: '#1e1e1e', aBallAlpha: 1, aBallLine: 4, aBallSvg: '', aBallSvgName: '', aBallIconColor: '#ffffff', aBallIconSize: 0.6, // push: the ball's look
+  aSpin: 'off', aSpinAxis: 'turn', aSpinTurns: 1, aSpinDir: 'r', aSpinEase: false, aSwing: 30, // rotation (3D shapes)
   aAmp: 14, aScale: 420, aBreath: 0.03, aJitter: 0.3, aStiff: 0, aReach: 400, aPulse: 0.08, // drift (+ step distance, stiffness, pin falloff)
   // gradient used by the gradient colour modes
   grad: [{ p: 0, c: '#1f45e6' }, { p: 0.5, c: '#e83c9e' }, { p: 1, c: '#ff5a1f' }],

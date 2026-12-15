@@ -122,7 +122,7 @@ const TIPS: Record<string, string> = {
 const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind?: string; items: Item[] }[] = [
   { id: 'objects', title: 'Objects', mode: 'both', items: [{ t: 'objects' }] },
   { id: 'anim', title: 'Animation', mode: 'animate', items: [
-    { t: 'select', k: 'aMode', label: 'Motion', opts: [['signal', 'Signal'], ['build', 'Build'], ['flow', 'Edge flow'], ['push', 'Push'], ['step', 'Step'], ['drift', 'Drift']], dirty: LK, after: () => A.refreshAnim() },
+    { t: 'select', k: 'aMode', label: 'Motion', opts: [['signal', 'Signal'], ['build', 'Build'], ['flow', 'Edge flow'], ['push', 'Push'], ['step', 'Step'], ['drift', 'Drift'], ['none', 'None']], dirty: LK, after: () => A.refreshAnim() },
     { t: 'note', html: 'Pulses travel along the lines from start points and light up joints as they pass. The mesh itself stays still.', show: () => P.aMode === 'signal' },
     { t: 'note', html: 'Joints arrive one by one from the start points. Each one overshoots and tugs the lines around it, so the structure wobbles and settles as it builds. It holds, then lets go from the outside in.', show: () => P.aMode === 'build' && P.aArrive !== 'draw' },
     { t: 'note', html: 'Lines draw themselves in from the start points, joints pop in, everything holds, then retracts.', show: () => P.aMode === 'build' && P.aArrive === 'draw' },
@@ -130,11 +130,12 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
     { t: 'note', html: 'Joints jump to new spots on a beat with snappy easing, then hold.', show: () => P.aMode === 'step' },
     { t: 'note', html: 'Balls travel along a path and split the mesh like a zip opening. Lines crossing the path come apart and their joints are pushed to either side, where they stay. Joints bump their neighbours aside rather than piling up. At the end everything eases back together. Draw the path with the <b>Path</b> tool (D).', show: () => P.aMode === 'push' },
     { t: 'note', html: 'The original organic motion: joints drift on smooth waves.', show: () => P.aMode === 'drift' },
+    { t: 'note', html: 'The mesh holds still. On a 3D shape, use <b>Rotation</b> below to turn it.', show: () => P.aMode === 'none' },
     { t: 'buttons', items: [['Path tool', () => A.setTool('path')], ['Straight path', () => { P.aPath = []; inval(LK); touch(); syncInspector(); }]], show: () => P.aMode === 'push' },
-    { t: 'note', id: 'pinNote', html: '', show: () => P.aMode !== 'flow' },
-    { t: 'buttons', items: [['Pin tool', () => A.setTool('pin')], ['Pin outline', () => A.pinOuter()], ['Clear pins', () => A.clearPins()]], show: () => P.aMode !== 'flow' },
+    { t: 'note', id: 'pinNote', html: '', show: () => P.aMode !== 'flow' && P.aMode !== 'none' },
+    { t: 'buttons', items: [['Pin tool', () => A.setTool('pin')], ['Pin outline', () => A.pinOuter()], ['Clear pins', () => A.clearPins()]], show: () => P.aMode !== 'flow' && P.aMode !== 'none' },
     { t: 'range', k: 'aLoop', label: 'Loop length', min: 1, max: 30, step: 0.5, unit: 's', dirty: LK },
-    { t: 'range', k: 'aCycles', label: 'Speed', min: 1, max: 6, step: 1, dirty: LK, show: () => P.aMode !== 'push', title: 'Repeats per loop. Higher is faster and still loops seamlessly.' },
+    { t: 'range', k: 'aCycles', label: 'Speed', min: 1, max: 6, step: 1, dirty: LK, show: () => P.aMode !== 'push' && P.aMode !== 'none', title: 'Repeats per loop. Higher is faster and still loops seamlessly.' },
     // push
     { t: 'range', k: 'aAngle', label: 'Direction', min: -180, max: 180, step: 1, unit: '°', dirty: LK, show: () => P.aMode === 'push' && !(P.aPath && P.aPath.length >= 2), title: 'Direction of the straight path through the middle of the mesh. Draw a path with the Path tool for any route.' },
     { t: 'range', k: 'aBallR', label: 'Ball size', min: 10, max: 800, step: 1, dirty: LK, show: () => P.aMode === 'push', title: 'Radius of each ball’s push field, in px.' },
@@ -187,6 +188,15 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
     { t: 'range', k: 'aBump', label: 'Joint grow', min: 0, max: 2, step: 0.05, pct: true, dirty: LK, show: () => P.aMode === 'signal' || P.aMode === 'flow', title: 'Lit circles grow by this much.' },
     { t: 'range', k: 'aSeed', label: 'Seed', min: 1, max: 999, step: 1, dirty: LK },
     { t: 'note', html: 'Each object has its own motion: pick one in Objects. The mesh, sizes and look stay as designed while animating; switch back to <b>Design</b> to change them.' },
+  ] },
+  { id: 'spin', title: 'Rotation', kind: '3d', mode: 'animate', items: [
+    { t: 'seg', k: 'aSpin', opts: [['off', 'Off'], ['spin', 'Spin'], ['swing', 'Swing']], dirty: LK, after: () => syncInspector(), title: 'Spin turns the shape all the way round. Swing rocks it back and forth. Either works with any motion above, or on its own with Motion set to None.' },
+    { t: 'select', k: 'aSpinAxis', label: 'Around', opts: [['turn', 'Own axis'], ['v', 'Vertical'], ['h', 'Horizontal'], ['z', 'Front (roll)']], dirty: LK, show: () => P.aSpin !== 'off', title: 'Its own axis follows the shape’s Tilt, like a turntable. Vertical and horizontal are the canvas’s axes. Front rolls it in the canvas plane.' },
+    { t: 'select', k: 'aSpinDir', label: 'Direction', opts: [['r', 'Right'], ['l', 'Left']], dirty: LK, show: () => P.aSpin !== 'off', title: 'Which way it turns (or which way a swing starts).' },
+    { t: 'range', k: 'aSpinTurns', label: 'Turns per loop', min: 1, max: 6, step: 1, dirty: LK, show: () => P.aSpin === 'spin', title: 'Whole turns per loop, so it always loops seamlessly. Make the loop longer to turn slower.' },
+    { t: 'check', k: 'aSpinEase', label: 'Ease each turn', dirty: LK, show: () => P.aSpin === 'spin', title: 'Off turns at a steady speed. On speeds up and slows down for each turn, with a brief rest in between.' },
+    { t: 'range', k: 'aSwing', label: 'Swing angle', min: 2, max: 180, step: 1, unit: '°', dirty: LK, show: () => P.aSpin === 'swing', title: 'How far it rocks to each side.' },
+    { t: 'range', k: 'aSpinTurns', label: 'Swings per loop', min: 1, max: 6, step: 1, dirty: LK, show: () => P.aSpin === 'swing' },
   ] },
   { id: 'animexport', title: 'Export animation', mode: 'animate', items: [
     { t: 'select', k: 'aFps', label: 'Frame rate', opts: [['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], num: true },

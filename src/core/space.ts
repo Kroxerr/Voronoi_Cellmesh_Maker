@@ -153,9 +153,17 @@ export function rotation(rx: number, ry: number, rz: number) {
   return mul(Rz, mul(Rx, Ry));
 }
 function mul(A: number[], B: number[]) { const C = new Array(9).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) C[3 * i + j] += A[3 * i + k] * B[3 * k + j]; return C; }
-export function makeView(P: any): View {
+/** The view of a 3D object. `spin` (degrees) turns it further for the Rotation animation, around the axis in P.aSpinAxis:
+ *  turn = the shape's own up axis (a turntable), v / h = the canvas's vertical / horizontal axis, z = roll in the canvas plane. */
+export function makeView(P: any, spin = 0): View {
   const s = Math.max(1, P.oSize / 2), p = Math.max(0, Math.min(1, P.oPersp));
-  return { R: rotation(P.oRx, P.oRy, P.oRz), s, ox: P.oX, oy: P.oY, D: p < 0.005 ? 0 : s * (1.15 + 14 * (1 - p) * (1 - p)) };
+  let R: number[];
+  if (!spin) R = rotation(P.oRx, P.oRy, P.oRz);
+  else if (P.aSpinAxis === 'v') R = mul(rotation(0, spin, 0), rotation(P.oRx, P.oRy, P.oRz));
+  else if (P.aSpinAxis === 'h') R = mul(rotation(spin, 0, 0), rotation(P.oRx, P.oRy, P.oRz));
+  else if (P.aSpinAxis === 'z') R = mul(rotation(0, 0, spin), rotation(P.oRx, P.oRy, P.oRz));
+  else R = rotation(P.oRx, P.oRy + spin, P.oRz);
+  return { R, s, ox: P.oX, oy: P.oY, D: p < 0.005 ? 0 : s * (1.15 + 14 * (1 - p) * (1 - p)) };
 }
 /** Project a model-space point. out = [screen x, screen y, view z (px, toward viewer), scale factor]. */
 export function project(V: View, x: number, y: number, z: number, out: number[]) {

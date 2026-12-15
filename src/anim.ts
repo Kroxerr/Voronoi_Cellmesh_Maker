@@ -8,6 +8,9 @@
 //   push    balls travel along a path and part the mesh: points are shoved aside (circles collide instead of
 //           piling up), stretched lines break, and everything springs back before the loop ends
 //   drift   the original organic motion field
+//   none    the mesh holds still (for a 3D shape that only rotates)
+// 3D shapes can also rotate (P.aSpin) on top of any motion: the motion is posed in the resting view, then
+// carried into the turned view (see spinDeg / viewNow and the end of poseAt).
 // Per-object data lives in S.AD (swapped with the object); AN holds the shared clock.
 import { S, LOOK, inval, is3D } from './state';
 import { getModel, makeView, project, pick, raycast, View } from './core/space';
@@ -39,6 +42,19 @@ const easeInOut = (v: number) => (v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v 
 const easeOutBack = (v: number) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(v - 1, 3) + c1 * Math.pow(v - 1, 2); };
 function rng(seed: number) { let a = seed | 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
+/* ---------- rotation (3D shapes) ---------- */
+/** How far the loaded 3D object is turned at the current time, in degrees. 0 when not animating or rotation is off.
+ *  Spin makes whole turns per loop (steady, or easing in and out of each turn); swing rocks back and forth. Both loop seamlessly. */
+export function spinDeg(): number {
+  if (!AN.on || !is3D() || !P.aSpin || P.aSpin === 'off') return 0;
+  const u = frac(AN.t / Math.max(0.5, P.aLoop)), n = Math.max(1, Math.round(P.aSpinTurns)), dir = P.aSpinDir === 'l' ? -1 : 1;
+  if (P.aSpin === 'swing') return dir * P.aSwing * Math.sin(TAU * u * n);
+  let p = u * n; if (P.aSpinEase) p = Math.floor(p) + easeInOut(frac(p));
+  return dir * 360 * p;
+}
+/** The loaded 3D object's view right now, turned by the rotation animation. */
+export const viewNow = () => makeView(P, spinDeg());
+
 /* ---------- rest pose ---------- */
 /** Freeze the loaded object's current design as the rest pose. Call after compute() so S.G and S.L are current. */
 export function freeze() {
@@ -46,6 +62,11 @@ export function freeze() {
   const AD: any = { ready: true, ids: S.G.pts.map((p: any) => p.id), restX: g.X.slice(), restY: g.Y.slice(), radii: new Float64Array(n), restLen: new Float64Array(m), cache: {} };
   for (const c of S.L.circles) AD.radii[c.i] = c.r;
   AD.rad = AD.radii.slice();
+  if (is3D() && g.X3) {
+    // the rest pose is the resting (unturned) view, whatever the view was last computed at
+    const V = makeView(P), o = [0, 0, 0, 0]; AD.restK = new Float64Array(n);
+    for (let i = 0; i < n; i++) { project(V, g.X3[i], g.Y3[i], g.Z3[i], o); AD.restX[i] = o[0]; AD.restY[i] = o[1]; AD.restK[i] = o[3]; }
+  }
   for (let k = 0; k < m; k++) { const u = E[2 * k], v = E[2 * k + 1]; AD.restLen[k] = Math.hypot(AD.restX[v] - AD.restX[u], AD.restY[v] - AD.restY[u]); }
   S.AD = AD;
 }
@@ -624,10 +645,10 @@ function pushFrames3(pp: Path3) {
 export function pushGuide(t: number): { pts: number[][]; balls: number[][] } {
   if (!is3D()) return { pts: pushPath().pts, balls: ballsAt(t).map((b) => [b[0], b[1], P.aBallR]) };
   const pp = pushPath3(); if (!pp) return { pts: [], balls: [] };
-  const o = [0, 0, 0, 0];
+  const o = [0, 0, 0, 0], V = spinDeg() ? viewNow() : pp.V;
   return {
-    pts: pp.pts.map((q) => { project(pp.V, q[0], q[1], q[2], o); return [o[0], o[1]]; }),
-    balls: ballsAt3(pp, frac(t / Math.max(0.5, P.aLoop)) * Math.max(0.5, P.aLoop)).map(([b]) => { project(pp.V, b[0], b[1], b[2], o); return [o[0], o[1], P.aBallR * o[3]]; }),
+    pts: pp.pts.map((q) => { project(V, q[0], q[1], q[2], o); return [o[0], o[1]]; }),
+    balls: ballsAt3(pp, frac(t / Math.max(0.5, P.aLoop)) * Math.max(0.5, P.aLoop)).map(([b]) => { project(V, b[0], b[1], b[2], o); return [o[0], o[1], P.aBallR * o[3]]; }),
   };
 }
 
@@ -640,9 +661,12 @@ export function poseAt(t: number) {
   AD.e = AD.ee = AD.pop = AD.draw = AD.broken = null;
   AD.rad = AD.radii;
   const loop = Math.max(0.5, P.aLoop), cyc = Math.max(1, Math.round(P.aCycles)), phase = (t / loop) * cyc;
-  const mode = P.aMode;
+  const mode = P.aMode, spin = spinDeg();
+  let P3: Float64Array | null = null; // push on a 3D shape: where each joint is on the model (re-projected when turned)
 
-  if (mode === 'signal') {
+  if (mode === 'none') {
+    // still: only the rotation (if any) moves it
+  } else if (mode === 'signal') {
     const a = arrival(), w = clamp01(P.aWidth), S2 = Math.max(0.05, P.aSpread);
     // sharp front, softer tail
     const shape = (x: number) => { if (x >= w) return 0; const s = x / w; return s < 0.18 ? smooth(s / 0.18) : Math.pow(1 - (s - 0.18) / 0.82, 2); };
@@ -694,6 +718,7 @@ export function poseAt(t: number) {
       for (let i = 0; i < n; i++) {
         const c = [0, 1, 2].map((a) => { const v = frames[o0 + 3 * i + a] + (frames[o1 + 3 * i + a] - frames[o0 + 3 * i + a]) * u, r = a === 0 ? gr.X3[i] : a === 1 ? gr.Y3[i] : gr.Z3[i]; return v + (r - v) * home; });
         project(pp.V, c[0], c[1], c[2], o); X[i] = o[0]; Y[i] = o[1];
+        if (spin) { if (!P3) P3 = new Float64Array(n * 3); P3[3 * i] = c[0]; P3[3 * i + 1] = c[1]; P3[3 * i + 2] = c[2]; }
       }
       // cut lines crossing the opened part of the path, measured on the canvas
       const p2 = pp.pts.map((q) => { project(pp.V, q[0], q[1], q[2], o); return [o[0], o[1]]; });
@@ -756,6 +781,12 @@ export function poseAt(t: number) {
     const rad = new Float64Array(n);
     for (let i = 0; i < n; i++) rad[i] = AD.radii[i] * (1 + P.aPulse * Math.sin(th + hash(i, 7, sd) * TAU) * (pins.length ? 0.3 + 0.7 * w[i] : 1));
     AD.rad = rad;
+  }
+  // rotating 3D shape: the pose above is in the resting view; carry it into the turned view
+  const view = S.G.view;
+  if (spin && is3D()) {
+    if (P3) { const V = view?.V || viewNow(), o = [0, 0, 0, 0]; for (let i = 0; i < n; i++) { project(V, P3[3 * i], P3[3 * i + 1], P3[3 * i + 2], o); X[i] = o[0]; Y[i] = o[1]; } }
+    else if (view?.PX && view.PX.length === n) for (let i = 0; i < n; i++) { X[i] = view.PX[i] + (X[i] - AD.restX[i]); Y[i] = view.PY[i] + (Y[i] - AD.restY[i]); }
   }
   AN.t = t;
 }

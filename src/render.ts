@@ -2,8 +2,8 @@
 import { S, groupById, withObject, is3D, Obj } from './state';
 import { drawMarkers, parseSvg } from './markers';
 import { objModel } from './engine';
-import { makeView, project } from './core/space';
-import { AN, pushGuide } from './anim';
+import { project } from './core/space';
+import { AN, pushGuide, viewNow } from './anim';
 import { imageCache, imageRect, maskOverlay } from './core/imagemask';
 import { svgImage, svgRect, svgsReady } from './core/svglayer';
 import { textBounds } from './text';
@@ -81,7 +81,7 @@ function drawBalls(g: CanvasRenderingContext2D) {
 
 /** Flat-shaded preview of a 3D object's model (editor viewport only, never exported). */
 function drawModel(g: CanvasRenderingContext2D) {
-  const m = objModel(), V = makeView(P), n = m.pos.length / 3, sx = new Float64Array(n), sy = new Float64Array(n), vz = new Float64Array(n), o = [0, 0, 0, 0];
+  const m = objModel(), V = viewNow(), n = m.pos.length / 3, sx = new Float64Array(n), sy = new Float64Array(n), vz = new Float64Array(n), o = [0, 0, 0, 0];
   for (let i = 0; i < n; i++) { project(V, m.pos[3 * i], m.pos[3 * i + 1], m.pos[3 * i + 2], o); sx[i] = o[0]; sy[i] = o[1]; vz[i] = o[2]; }
   const I = m.idx, t = I.length / 3, order: number[] = [], depth = new Float64Array(t), R = V.R;
   for (let f = 0; f < t; f++) {
