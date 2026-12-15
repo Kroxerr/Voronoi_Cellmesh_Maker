@@ -50,6 +50,9 @@ type Item = Record<string, any>;
 const TIPS: Record<string, string> = {
   bg: 'Colour behind everything. Exported unless the background is transparent.',
   transparent: 'Leave the background empty in PNG and SVG exports.',
+  cvOut: 'Paint and place points beyond the canvas edge, and see everything there. The canvas edge shows as an outline. Exports still contain only what is inside the canvas.',
+  cvShow: 'Show the canvas and its background while working outside it. Only changes the editor view.',
+  cvAlpha: 'How solid the canvas and its background look while working outside it. Only changes the editor view.',
   bMode: 'Scatter fills the brush circle evenly. Line drops points along your stroke.',
   bPressure: 'With a pen, pressing harder paints a bigger area.',
   eraseSize: 'Diameter of the eraser, in px.',
@@ -188,6 +191,9 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
     { t: 'size' },
     { t: 'color', k: 'bg', label: 'Background', dirty: PT },
     { t: 'check', k: 'transparent', label: 'Transparent background', dirty: PT },
+    { t: 'check', k: 'cvOut', label: 'Work outside the canvas', dirty: PT },
+    { t: 'check', k: 'cvShow', label: 'Show canvas', dirty: PT, show: () => P.cvOut },
+    { t: 'range', k: 'cvAlpha', label: 'Canvas opacity', min: 0, max: 1, step: 0.01, pct: true, dirty: PT, show: () => P.cvOut && P.cvShow },
   ] },
   { id: 'shape3', title: '3D shape', kind: '3d', items: [
     { t: 'select', k: 'shape', label: 'Shape', opts: [...SHAPES3, ['custom', 'Imported model']], dirty: B, after: () => { if (P.shape === 'custom' && !S.obj.custom) { A.importOBJ(); return; } A.snapShape(); } },

@@ -26,6 +26,8 @@ export const GROUP_COLORS = ['#1f45e6', '#e83c9e', '#0f7a33', '#ef4a5c', '#8a641
 export const DEFAULTS = {
   W: 1920, H: 1080,
   bg: '#ffffff', transparent: false,
+  // working outside the canvas (editor only, never exported)
+  cvOut: false, cvShow: true, cvAlpha: 1,
   // brush
   bMode: 'scatter', bSize: 90, bSpacing: 34, bVar: 0.35, bPressure: true, eraseSize: 60, eraseStrength: 1,
   pushSize: 160, pushStrength: 0.6, markSize: 80,
@@ -74,7 +76,7 @@ export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 export const newGroups = (): Group[] => [{ id: 1, name: 'Blue', color: GROUP_COLORS[0], visible: true }];
 
 /** Settings shared by the whole document; every other key in DEFAULTS belongs to each object. */
-export const DOC_KEYS = ['W', 'H', 'bg', 'transparent', 'bMode', 'bSize', 'bSpacing', 'bVar', 'bPressure', 'eraseSize', 'eraseStrength', 'pushSize', 'pushStrength', 'markSize', 'aLoop', 'aFps', 'exportScale', 'showHandles'];
+export const DOC_KEYS = ['W', 'H', 'bg', 'transparent', 'cvOut', 'cvShow', 'cvAlpha', 'bMode', 'bSize', 'bSpacing', 'bVar', 'bPressure', 'eraseSize', 'eraseStrength', 'pushSize', 'pushStrength', 'markSize', 'aLoop', 'aFps', 'exportScale', 'showHandles'];
 export const OBJ_KEYS = Object.keys(DEFAULTS).filter((k) => !DOC_KEYS.includes(k));
 
 /** 2D mesh, 3D shape, text, a 2D mesh grown from an image's bright or dark areas, or an imported SVG shown as it is. */

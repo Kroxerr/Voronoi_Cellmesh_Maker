@@ -95,8 +95,9 @@ function drawSvg(g: CanvasRenderingContext2D, o: Obj) {
 
 /** Background + every visible object (bottom to top), in world space, clipped to the canvas. */
 export function renderAll(g: CanvasRenderingContext2D) {
-  if (!P.transparent) { g.fillStyle = P.bg; g.fillRect(0, 0, P.W, P.H); }
-  g.save(); g.beginPath(); g.rect(0, 0, P.W, P.H); g.clip();
+  const out = S.viewportDraw && P.cvOut; // working outside the canvas: nothing is clipped in the editor
+  if (!P.transparent && (!out || P.cvShow)) { g.save(); if (out) g.globalAlpha = P.cvAlpha; g.fillStyle = P.bg; g.fillRect(0, 0, P.W, P.H); g.restore(); }
+  g.save(); if (!out) { g.beginPath(); g.rect(0, 0, P.W, P.H); g.clip(); }
   for (const o of S.objects) {
     if (!o.visible) continue;
     withObject(o, () => {
@@ -117,15 +118,17 @@ export function paintViewport(ctx: CanvasRenderingContext2D) {
   const { w: vw, h: vh, dpr } = S.view, cam = S.cam;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, vw, vh);
   ctx.setTransform(cam.s * dpr, 0, 0, cam.s * dpr, cam.x * dpr, cam.y * dpr);
-  ctx.save();
+  const out = P.cvOut, board = out ? (P.cvShow ? P.cvAlpha : 0) : 1;
+  ctx.save(); ctx.globalAlpha = board;
   ctx.shadowColor = 'rgba(0,0,0,.08)'; ctx.shadowBlur = 12 * dpr; ctx.shadowOffsetY = dpr;
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, P.W, P.H);
   ctx.restore();
-  if (P.transparent) { const c = 24; ctx.fillStyle = '#f0f0f0'; for (let y = 0; y < P.H; y += c) for (let x = ((y / c) & 1) * c; x < P.W; x += 2 * c) ctx.fillRect(x, y, Math.min(c, P.W - x), Math.min(c, P.H - y)); }
+  if (P.transparent && board > 0) { const c = 24; ctx.fillStyle = '#f0f0f0'; for (let y = 0; y < P.H; y += c) for (let x = ((y / c) & 1) * c; x < P.W; x += 2 * c) ctx.fillRect(x, y, Math.min(c, P.W - x), Math.min(c, P.H - y)); }
   S.viewportDraw = true; renderAll(ctx); S.viewportDraw = false;
   overlay(ctx);
   if (S.mode === 'design') textOverlay(ctx);
-  ctx.lineWidth = 1 / cam.s; ctx.strokeStyle = 'rgba(0,0,0,.1)'; ctx.strokeRect(0, 0, P.W, P.H);
+  if (out) { ctx.save(); ctx.lineWidth = 1.5 / cam.s; ctx.setLineDash([6 / cam.s, 4 / cam.s]); ctx.strokeStyle = UI.accent; ctx.strokeRect(0, 0, P.W, P.H); ctx.restore(); }
+  else { ctx.lineWidth = 1 / cam.s; ctx.strokeStyle = 'rgba(0,0,0,.1)'; ctx.strokeRect(0, 0, P.W, P.H); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const drag = S.drag;
   if (drag && drag.kind === 'marquee') {

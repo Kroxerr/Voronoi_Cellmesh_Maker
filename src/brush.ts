@@ -31,7 +31,7 @@ export class Stroke {
   }
   private tryAdd(x: number, y: number) {
     const P = S.P;
-    if (x < 0 || y < 0 || x > P.W || y > P.H) return;
+    if (!P.cvOut && (x < 0 || y < 0 || x > P.W || y > P.H)) return;
     // each candidate gets its own minimum distance so spacing varies organically
     const minD = P.bSpacing * (1 - P.bVar * 0.6 * Math.random());
     if (this.grid.near(x, y, minD)) return;
@@ -82,7 +82,7 @@ export function pushAt(x: number, y: number, dx: number, dy: number, r: number, 
   for (const p of S.points) {
     const d2 = (p.x - x) ** 2 + (p.y - y) ** 2; if (d2 > r * r) continue;
     const w = (1 - d2 / (r * r)) ** 2 * strength;
-    p.x = Math.max(0, Math.min(P.W, p.x + dx * w)); p.y = Math.max(0, Math.min(P.H, p.y + dy * w)); moved++;
+    p.x += dx * w; p.y += dy * w; if (!P.cvOut) { p.x = Math.max(0, Math.min(P.W, p.x)); p.y = Math.max(0, Math.min(P.H, p.y)); } moved++;
   }
   return moved;
 }
