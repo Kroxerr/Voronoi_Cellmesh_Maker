@@ -235,7 +235,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
       inval(PAINT, false); return;
     }
     if (t === 'add') {
-      if (wx < 0 || wy < 0 || wx > P.W || wy > P.H) return;
+      if (!P.cvOut && (wx < 0 || wy < 0 || wx > P.W || wy > P.H)) return;
       snapshot(); const p = { x: wx, y: wy, id: S.nextId++, g: S.activeGroup, r: Math.random() }; S.points.push(p);
       S.drag = { kind: 'move', wx, wy, ids: new Set([p.id]), moved: true }; inval(BUILD); updateChrome();
     }
@@ -265,7 +265,7 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     else if (drag.kind === 'move') {
       if (!drag.moved) { snapshot(); drag.moved = true; }
       const dx = wx - drag.wx, dy = wy - drag.wy; drag.wx = wx; drag.wy = wy;
-      for (const p of S.points) if (drag.ids.has(p.id)) { p.x = clamp(p.x + dx, 0, P.W); p.y = clamp(p.y + dy, 0, P.H); }
+      for (const p of S.points) if (drag.ids.has(p.id)) { p.x += dx; p.y += dy; if (!P.cvOut) { p.x = clamp(p.x, 0, P.W); p.y = clamp(p.y, 0, P.H); } }
       inval(BUILD);
     } else if (drag.kind === 'marquee') { drag.x1 = wx; drag.y1 = wy; inval(PAINT, false); }
   });
