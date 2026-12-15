@@ -27,7 +27,7 @@ export const DEFAULTS = {
   W: 1920, H: 1080,
   bg: '#ffffff', transparent: false,
   // working outside the canvas (editor only, never exported)
-  cvOut: false, cvShow: true, cvAlpha: 1,
+  cvOut: false, cvShow: true, cvAlpha: 0.4,
   // brush
   bMode: 'scatter', bSize: 90, bSpacing: 34, bVar: 0.35, bPressure: true, eraseSize: 60, eraseStrength: 1,
   pushSize: 160, pushStrength: 0.6, markSize: 80,
