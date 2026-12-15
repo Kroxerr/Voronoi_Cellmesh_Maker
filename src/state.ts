@@ -204,22 +204,74 @@ export function addObject(o: Obj) {
   setActive(o.id);
 }
 
-/* ---------- undo: points, colour groups, text settings and the object list ---------- */
+/* ---------- undo: points, colour groups, settings, text and the object list ---------- */
 export const TEXT_KEYS = Object.keys(DEFAULTS).filter((k) => k === 'txt' || (/^t[A-Z]/.test(k) && k !== 'tClip'));
+/** Document settings that are tools or view preferences rather than part of the artwork: undo leaves them alone. */
+const NO_UNDO = new Set(['bMode', 'bSize', 'bSpacing', 'bVar', 'bPressure', 'eraseSize', 'eraseStrength', 'pushSize', 'pushStrength', 'markSize', 'showHandles', 'cvShow', 'cvAlpha']);
+const UNDO_DOC = () => DOC_KEYS.filter((k) => !NO_UNDO.has(k));
+/** Everything about the document that isn't points: settings, each object's look, name, visibility, colours and sources. */
+function settingsState() {
+  const P: any = S.P, doc: Record<string, any> = {};
+  for (const k of UNDO_DOC()) doc[k] = clone(P[k]);
+  const objs: Record<number, any> = {};
+  for (const o of S.objects) objs[o.id] = { look: clone(o.look), name: o.name, visible: o.visible, groups: o.groups.map((g) => ({ ...g })), ag: o.activeGroup, markShape: o.markShape, custom: o.custom, image: o.image, svg: o.svg, tAt: o.tAt && o.tAt.slice() };
+  return { doc, objs };
+}
+/** A cheap fingerprint of settingsState(): sources (pictures, models, SVGs) are compared by identity. */
+const refs = new WeakMap<object, number>(); let refN = 0;
+const refId = (v: any) => (v && typeof v === 'object' ? refs.get(v) ?? (refs.set(v, ++refN), refN) : v ?? 0);
+function settingsKey() {
+  const P: any = S.P, o2 = S.objects.map((o) => [o.id, o.name, o.visible, o.activeGroup, refId(o.markShape), refId(o.custom), refId(o.image), refId(o.svg), o.look, o.groups]);
+  return JSON.stringify([UNDO_DOC().map((k) => P[k]), o2]);
+}
+function applySettings(st: { doc: Record<string, any>; objs: Record<number, any> }) {
+  Object.assign(S.P, clone(st.doc));
+  for (const o of S.objects) {
+    const e = st.objs[o.id]; if (!e) continue;
+    Object.assign(o, { look: clone(e.look), name: e.name, visible: e.visible, groups: e.groups.map((g: Group) => ({ ...g })), activeGroup: e.ag, markShape: e.markShape, custom: e.custom, image: e.image, svg: e.svg, tAt: e.tAt && e.tAt.slice(), model: null });
+  }
+}
 const snap = () => {
   syncObj();
-  return { active: S.activeId, list: S.objects.map((o) => ({ o, points: o.points.map((p) => ({ ...p })), groups: o.groups.map((g) => ({ ...g })), ag: o.activeGroup, kind: o.kind,
+  return { active: S.activeId, settings: settingsState(), list: S.objects.map((o) => ({ o, points: o.points.map((p) => ({ ...p })), groups: o.groups.map((g) => ({ ...g })), ag: o.activeGroup, kind: o.kind,
     text: o.kind === 'text' ? { ...(o.tDone || Object.fromEntries(TEXT_KEYS.map((k) => [k, o.look[k]]))) } : null })) };
 };
-export function snapshot() { S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo.length = 0; }
+/**
+ * Settings changes (sliders, colours, checkboxes, renaming, hiding…) don't call snapshot(); instead the settings
+ * last written to history are kept here, and noteSettings() turns any difference into an undo step once the
+ * change has settled, so one slider drag or one burst of typing is one step.
+ */
+const H = { base: null as ReturnType<typeof settingsState> | null, baseKey: '', seenKey: '', seenAt: 0 };
+/** Forget pending settings changes: what is there now counts as already in history. */
+export function settingsSaved() { syncObj(); H.base = settingsState(); H.baseKey = H.seenKey = settingsKey(); }
+/** Write a settled settings change to history. `now` skips the wait (before another step or an undo). */
+export function noteSettings(now = false, busy = false) {
+  if (!S.objects.length) return;
+  syncObj();
+  const key = settingsKey(), t = performance.now();
+  if (!H.base) { settingsSaved(); return; }
+  if (key !== H.seenKey) { H.seenKey = key; H.seenAt = t; }
+  if (key === H.baseKey) return;
+  if (!now && (busy || t - H.seenAt < 400)) return;
+  const s = snap(); s.settings = H.base!;
+  // the object list itself only changes through snapshot(), so take each object's settings from before the change
+  for (const o of S.objects) if (!s.settings.objs[o.id]) s.settings.objs[o.id] = settingsState().objs[o.id];
+  S.undo.push(s); if (S.undo.length > 150) S.undo.shift(); S.redo.length = 0;
+  H.base = settingsState(); H.baseKey = H.seenKey = key;
+}
+export function snapshot() { noteSettings(true); S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo.length = 0; H.base = null; }
 export function restore(from: any[], to: any[]) {
+  noteSettings(true);
   if (!from.length) return;
   to.push(snap());
   const s = from.pop();
-  S.objects = s.list.map((e: any) => { e.o.points = e.points; e.o.groups = e.groups; e.o.activeGroup = e.ag; e.o.dirty = BUILD; e.o.kind = e.kind; if (e.text) { Object.assign(e.o.look, e.text); e.o.tAt = [e.text.tX, e.text.tY]; e.o.tDone = { ...e.text }; } return e.o; });
+  S.objects = s.list.map((e: any) => { e.o.points = e.points; e.o.groups = e.groups; e.o.activeGroup = e.ag; e.o.dirty = BUILD; e.o.kind = e.kind; return e.o; });
+  if (s.settings) applySettings(s.settings);
+  for (const e of s.list) if (e.text) { Object.assign(e.o.look, e.text); e.o.tAt = [e.text.tX, e.text.tY]; e.o.tDone = { ...e.text }; }
   const o = S.objects.find((x) => x.id === s.active) || S.objects[0];
   S.activeId = o.id; load(o);
   for (const id of [...S.sel]) if (!S.points.some((p) => p.id === id)) S.sel.delete(id);
+  settingsSaved();
   inval(BUILD); emit();
 }
 export const undo = () => restore(S.undo, S.redo);
@@ -240,7 +292,7 @@ export function addGroup() {
 export function resetDocument(over: Partial<Settings> & { name?: string }) {
   const { name, ...rest } = over as any;
   Object.assign(S.P, clone(DEFAULTS), rest);
-  S.sel.clear(); S.undo.length = 0; S.redo.length = 0; S.nextId = 1; S.nextObjId = 1;
+  S.sel.clear(); S.undo.length = 0; S.redo.length = 0; S.nextId = 1; S.nextObjId = 1; H.base = null;
   S.objects = []; S.obj = null as any;
   const o = makeObject('2d'); S.objects.push(o); S.activeId = o.id; load(o);
   S.name = name || 'Untitled'; S.filePath = null; S.modified = false;
