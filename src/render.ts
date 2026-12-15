@@ -96,7 +96,7 @@ function drawSvg(g: CanvasRenderingContext2D, o: Obj) {
 /** Background + every visible object (bottom to top), in world space, clipped to the canvas. */
 export function renderAll(g: CanvasRenderingContext2D) {
   const out = S.viewportDraw && P.cvOut; // working outside the canvas: nothing is clipped in the editor
-  if (!P.transparent && (!out || P.cvShow)) { g.save(); if (out) g.globalAlpha = P.cvAlpha; g.fillStyle = P.bg; g.fillRect(0, 0, P.W, P.H); g.restore(); }
+  if (!P.transparent) { g.fillStyle = P.bg; g.fillRect(0, 0, P.W, P.H); }
   g.save(); if (!out) { g.beginPath(); g.rect(0, 0, P.W, P.H); g.clip(); }
   for (const o of S.objects) {
     if (!o.visible) continue;
@@ -113,18 +113,35 @@ export function renderAll(g: CanvasRenderingContext2D) {
 export const s2w = (x: number, y: number) => [(x - S.cam.x) / S.cam.s, (y - S.cam.y) / S.cam.s];
 export const w2s = (x: number, y: number) => [x * S.cam.s + S.cam.x, y * S.cam.s + S.cam.y];
 
+let layerCv: HTMLCanvasElement | null = null;
+/** A reusable offscreen canvas the size of the viewport. */
+const layer = (w: number, h: number) => { if (!layerCv) layerCv = document.createElement('canvas'); if (layerCv.width !== w || layerCv.height !== h) { layerCv.width = w; layerCv.height = h; } return layerCv; };
 /** Draw the whole viewport: pasteboard, canvas, artwork, overlays and cursor. */
 export function paintViewport(ctx: CanvasRenderingContext2D) {
   const { w: vw, h: vh, dpr } = S.view, cam = S.cam;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, vw, vh);
   ctx.setTransform(cam.s * dpr, 0, 0, cam.s * dpr, cam.x * dpr, cam.y * dpr);
-  const out = P.cvOut, board = out ? (P.cvShow ? P.cvAlpha : 0) : 1;
-  ctx.save(); ctx.globalAlpha = board;
+  const out = P.cvOut;
+  ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,.08)'; ctx.shadowBlur = 12 * dpr; ctx.shadowOffsetY = dpr;
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, P.W, P.H);
   ctx.restore();
-  if (P.transparent && board > 0) { const c = 24; ctx.fillStyle = '#f0f0f0'; for (let y = 0; y < P.H; y += c) for (let x = ((y / c) & 1) * c; x < P.W; x += 2 * c) ctx.fillRect(x, y, Math.min(c, P.W - x), Math.min(c, P.H - y)); }
-  S.viewportDraw = true; renderAll(ctx); S.viewportDraw = false;
+  if (P.transparent) { const c = 24; ctx.fillStyle = '#f0f0f0'; for (let y = 0; y < P.H; y += c) for (let x = ((y / c) & 1) * c; x < P.W; x += 2 * c) ctx.fillRect(x, y, Math.min(c, P.W - x), Math.min(c, P.H - y)); }
+  S.viewportDraw = true;
+  const fade = out ? (P.cvShow ? P.cvAlpha : 0) : 1;
+  if (fade >= 1) renderAll(ctx);
+  else {
+    // working outside the canvas: the artwork beyond the edge is faded (or hidden), inside stays as it is
+    const L = layer(ctx.canvas.width, ctx.canvas.height), lg = L.getContext('2d')!;
+    lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, L.width, L.height);
+    lg.setTransform(ctx.getTransform()); renderAll(lg);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const [x0, y0] = w2s(0, 0), [x1, y1] = w2s(P.W, P.H);
+    ctx.save(); ctx.beginPath(); ctx.rect(x0 * dpr, y0 * dpr, (x1 - x0) * dpr, (y1 - y0) * dpr); ctx.clip(); ctx.drawImage(L, 0, 0); ctx.restore();
+    if (fade > 0) { ctx.beginPath(); ctx.rect(0, 0, L.width, L.height); ctx.rect(x0 * dpr, y0 * dpr, (x1 - x0) * dpr, (y1 - y0) * dpr); ctx.clip('evenodd'); ctx.globalAlpha = fade; ctx.drawImage(L, 0, 0); }
+    ctx.restore();
+  }
+  S.viewportDraw = false;
   overlay(ctx);
   if (S.mode === 'design') textOverlay(ctx);
   if (out) { ctx.save(); ctx.lineWidth = 1.5 / cam.s; ctx.setLineDash([6 / cam.s, 4 / cam.s]); ctx.strokeStyle = UI.accent; ctx.strokeRect(0, 0, P.W, P.H); ctx.restore(); }
