@@ -14,6 +14,7 @@ export const A: {
   clearPins: () => void;
   pinOuter: () => void;
   exportVideo: () => void;
+  exportMP4: () => void;
   exportFrames: () => void;
   fillSurface: () => void;
   objectChanged: () => void;

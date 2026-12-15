@@ -1,4 +1,5 @@
-// Animation export: one seamless loop as WebM video or as a zip of PNG frames (keeps transparency).
+// Animation export: one seamless loop as MP4 (H.264) or WebM video, or as a zip of PNG frames (keeps transparency).
+import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import { S, withObject } from './state';
 import { AN, poseAt } from './anim';
 import { computeLookNow } from './engine';
@@ -18,11 +19,12 @@ function frameCanvas(scale: number) {
   c.width = Math.round(P.W * scale); c.height = Math.round(P.H * scale);
   return c;
 }
-/** Draw the loop at time t into c. */
-function drawFrame(c: HTMLCanvasElement, t: number, scale: number) {
+/** Draw the loop at time t into c. `opaque`: fill with the background colour first (video has no transparency). */
+function drawFrame(c: HTMLCanvasElement, t: number, scale: number, opaque = false) {
   poseAll(t);
   const g = c.getContext('2d')!;
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height);
+  if (opaque) { g.fillStyle = P.bg; g.fillRect(0, 0, c.width, c.height); }
   g.setTransform(scale, 0, 0, scale, 0, 0);
   renderAll(g);
 }
@@ -38,7 +40,7 @@ export async function exportWebM(scale: number, progress: (f: number) => void, c
   await svgsReady();
   const keep = AN.t, c = frameCanvas(scale), stream = (c as any).captureStream(0) as MediaStream, track = stream.getVideoTracks()[0] as any;
   const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
-  const rec = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: Math.min(40e6, c.width * c.height * P.aFps * 0.25) });
+  const rec = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: Math.round(P.aMbps * 1e6) });
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   const done = new Promise<void>((res) => (rec.onstop = () => res()));
@@ -59,6 +61,49 @@ export async function exportWebM(scale: number, progress: (f: number) => void, c
   poseAll(keep);
   if (cancelled()) return null;
   return new Blob(chunks, { type: 'video/webm' });
+}
+
+/* ---------- MP4: H.264 through WebCodecs, frame by frame (faster than real time, exact timing) ---------- */
+export const canEncodeMP4 = () => typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
+/** H.264 profiles to try, smallest level that fits first; High, then Main, then Baseline. */
+const AVC = ['avc1.640028', 'avc1.640032', 'avc1.640033', 'avc1.640034', 'avc1.64003C', 'avc1.64003D', 'avc1.64003E', 'avc1.4D0028', 'avc1.4D0033', 'avc1.4D0034', 'avc1.42E028', 'avc1.42E033', 'avc1.42E034'];
+async function pickAvc(width: number, height: number, bitrate: number, fps: number) {
+  for (const codec of AVC) for (const hw of ['no-preference', 'prefer-software'] as HardwareAcceleration[]) {
+    const cfg: VideoEncoderConfig = { codec, width, height, bitrate, framerate: fps, hardwareAcceleration: hw, avc: { format: 'avc' }, latencyMode: 'quality' };
+    try { const r = await VideoEncoder.isConfigSupported(cfg); if (r.supported) return r.config || cfg; } catch { /* try the next one */ }
+  }
+  return null;
+}
+/** Encode one loop as an MP4 file. Returns a string to show if this browser can't encode at this size. */
+export async function exportMP4(scale: number, progress: (f: number) => void, cancelled: () => boolean): Promise<Blob | string | null> {
+  await svgsReady();
+  const c = document.createElement('canvas');
+  // H.264 needs even dimensions
+  c.width = Math.max(2, Math.round((P.W * scale) / 2) * 2); c.height = Math.max(2, Math.round((P.H * scale) / 2) * 2);
+  const sx = c.width / P.W, fps = P.aFps, n = frameCount(), us = 1e6 / fps;
+  const cfg = await pickAvc(c.width, c.height, Math.round(P.aMbps * 1e6), fps);
+  if (!cfg) return `This browser can't encode an MP4 at ${c.width} × ${c.height}. Try a smaller scale, or export WebM or PNG frames.`;
+  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: c.width, height: c.height, frameRate: fps }, fastStart: 'in-memory' });
+  let fail: Error | null = null;
+  const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { fail = e as Error; } });
+  enc.configure(cfg);
+  const keep = AN.t;
+  try {
+    for (let f = 0; f < n; f++) {
+      if (cancelled() || fail) break;
+      drawFrame(c, (f / n) * P.aLoop, sx, true);
+      const vf = new VideoFrame(c, { timestamp: Math.round(f * us), duration: Math.round(us) });
+      enc.encode(vf, { keyFrame: f % Math.max(1, Math.round(fps * 2)) === 0 }); vf.close();
+      while (enc.encodeQueueSize > 4 && !fail) await new Promise((r) => setTimeout(r, 1));
+      progress((f + 1) / n);
+      if (f % 8 === 7) await new Promise((r) => setTimeout(r, 0)); // let the progress bar paint
+    }
+    if (!cancelled() && !fail) await enc.flush();
+  } finally { if (enc.state !== 'closed') enc.close(); poseAll(keep); }
+  if (fail) throw fail;
+  if (cancelled()) return null;
+  muxer.finalize();
+  return new Blob([muxer.target.buffer], { type: 'video/mp4' });
 }
 
 /* ---------- PNG sequence in a store-only zip ---------- */

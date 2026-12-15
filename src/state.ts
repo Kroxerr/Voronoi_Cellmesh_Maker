@@ -51,7 +51,7 @@ export const DEFAULTS = {
   iX: 960, iY: 540, iSize: 1920, iShow: true, iAlpha: 0.5, iExport: false, iMaskShow: 'tint',
   iMode: 'bright', iThresh: 0.6, iSoft: 1, iSpacing: 18, iVar: 0.4, iEdge: true, iSeed: 1, iAuto: true,
   // animation (seamless loop)
-  aMode: 'signal', aLoop: 6, aCycles: 1, aSeed: 1, aFps: 30,
+  aMode: 'signal', aLoop: 6, aCycles: 1, aSeed: 1, aFps: 30, aMbps: 20,
   aHi: '#ff4d2e', aDim: 0.55, aGlow: 0.8, aBump: 0.6,                  // highlight look (signal, flow)
   aSources: 2, aWidth: 0.22, aSpread: 1,                               // signal
   aHold: 0.3, aEdgeDur: 0.15, aArrive: 'grow', aTug: 0.6, aBounce: 0.5, aSnapHz: 2.2, aCurve: [0.6, 0, 0.4, 1] as number[], // build
@@ -77,7 +77,7 @@ export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 export const newGroups = (): Group[] => [{ id: 1, name: 'Blue', color: GROUP_COLORS[0], visible: true }];
 
 /** Settings shared by the whole document; every other key in DEFAULTS belongs to each object. */
-export const DOC_KEYS = ['W', 'H', 'bg', 'transparent', 'cvOut', 'cvShow', 'cvAlpha', 'bMode', 'bSize', 'bSpacing', 'bVar', 'bPressure', 'eraseSize', 'eraseStrength', 'pushSize', 'pushStrength', 'markSize', 'aLoop', 'aFps', 'exportScale', 'showHandles'];
+export const DOC_KEYS = ['W', 'H', 'bg', 'transparent', 'cvOut', 'cvShow', 'cvAlpha', 'bMode', 'bSize', 'bSpacing', 'bVar', 'bPressure', 'eraseSize', 'eraseStrength', 'pushSize', 'pushStrength', 'markSize', 'aLoop', 'aFps', 'aMbps', 'exportScale', 'showHandles'];
 export const OBJ_KEYS = Object.keys(DEFAULTS).filter((k) => !DOC_KEYS.includes(k));
 
 /** 2D mesh, 3D shape, text, a 2D mesh grown from an image's bright or dark areas, or an imported SVG shown as it is. */

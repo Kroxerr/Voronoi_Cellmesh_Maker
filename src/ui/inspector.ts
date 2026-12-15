@@ -191,8 +191,9 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
   { id: 'animexport', title: 'Export animation', mode: 'animate', items: [
     { t: 'select', k: 'aFps', label: 'Frame rate', opts: [['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], num: true },
     { t: 'range', k: 'exportScale', label: 'Scale', min: 1, max: 4, step: 1, unit: '×' },
-    { t: 'buttons', items: [['Export video (WebM)…', () => A.exportVideo(), 'primary'], ['PNG frames (.zip)…', () => A.exportFrames()], ['This frame (PNG)…', () => A.exportPNG()]] },
-    { t: 'note', html: 'Exports one seamless loop. Video records in real time, so it takes as long as the loop. PNG frames keep a transparent background for After Effects.' },
+    { t: 'range', k: 'aMbps', label: 'Bitrate (Mbps)', min: 1, max: 100, step: 1, title: 'Video quality in megabits per second, for MP4 and WebM. Higher is sharper and larger: about 10 for HD, 20–40 for 4K, 50+ for very fine lines.' },
+    { t: 'buttons', items: [['Export MP4…', () => A.exportMP4(), 'primary'], ['Export WebM…', () => A.exportVideo()], ['PNG frames (.zip)…', () => A.exportFrames()], ['This frame (PNG)…', () => A.exportPNG()]] },
+    { t: 'note', html: 'Exports one seamless loop. MP4 is encoded frame by frame, so its timing is exact. WebM records in real time, so it takes as long as the loop. Videos use the background colour; PNG frames keep a transparent background for After Effects.' },
   ] },
   { id: 'canvas', title: 'Canvas', items: [
     { t: 'size' },
