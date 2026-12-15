@@ -248,6 +248,7 @@ function pushFrames() {
   const pp = pushPath(), sideOf = new Int8Array(n);
   for (let i = 0; i < n; i++) { const q = nearestOnPath(pp, RX[i], RY[i]); sideOf[i] = q.side || (hash(i, 3, 5) < 0.5 ? -1 : 1); }
   const cell = Math.max(2, maxR * 2 + gap), grid = new Map<number, number[]>();
+  const ks = keepShape(S.G.graph, RX, RY, sideOf, pp);
   const save = (f: number) => { const o = f * n * 2; for (let i = 0; i < n; i++) { frames[o + 2 * i] = x[i]; frames[o + 2 * i + 1] = y[i]; } };
   save(0);
   for (let f = 1; f <= F; f++) {
@@ -284,20 +285,139 @@ function pushFrames() {
         }
       }
     }
+    // keep every cell the right way round, so no joint is ever shoved across a line
+    let front = 0; for (const bl of ballsAt(f * dt)) front = Math.max(front, nearestOnPath(pp, bl[0], bl[1]).s + R * 0.4);
+    if (f * dt >= T) front = Infinity;
+    ks.solve(x, y, fixed, front); ks.settle(x, y, front);
     save(f);
   }
-  const pf = { frames, F, T };
+  // the return: joints ease home, but any joint that would tangle the mesh waits a frame and catches up
+  const K = Math.max(2, Math.ceil(Math.max(0.05, P.aBack) * loop * fps)), ret = new Float32Array((K + 1) * n * 2);
+  const sx = Float64Array.from(x), sy = Float64Array.from(y), keep = (k: number) => { const o = k * n * 2; for (let i = 0; i < n; i++) { ret[o + 2 * i] = x[i]; ret[o + 2 * i + 1] = y[i]; } };
+  keep(0);
+  for (let k = 1; k <= K; k++) {
+    const h = easeInOut(Math.min(1, k / (K * 0.9)));
+    for (let i = 0; i < n; i++) { x[i] = sx[i] + (RX[i] - sx[i]) * h; y[i] = sy[i] + (RY[i] - sy[i]) * h; }
+    if (k < K) ks.settle(x, y, Infinity); else { x.set(RX); y.set(RY); }
+    keep(k);
+  }
+  // where along the path each line joining the two sides crosses it (-1: the line stays on one side)
+  const E = S.G.graph.edges, tear = new Float64Array(E.length >> 1).fill(-1);
+  for (let e = 0; e < tear.length; e++) { const a = E[2 * e], b = E[2 * e + 1]; if (sideOf[a] !== sideOf[b]) tear[e] = nearestOnPath(pp, (RX[a] + RX[b]) / 2, (RY[a] + RY[b]) / 2).s; }
+  const pf = { frames, F, T, ret, K, tear };
   AD.cache.pfKey = key; AD.cache.pf = pf;
   return pf;
 }
+/**
+ * Keeps the mesh untangled while it moves, so lines never cross and the cells keep their structure.
+ * Every face, and every gap between faces, is split into triangles (the Delaunay triangles the mesh was
+ * built from). `solve` keeps each triangle the right way round and above a share of its designed area.
+ * `settle` then checks the result against the last untangled pose: any joint that still folds a triangle
+ * or makes two lines cross is put back where it was, until nothing does. Starting untangled, every pose
+ * stays untangled. Triangles and lines that straddle the path count only until the balls reach them:
+ * the mesh tears open there.
+ */
+function keepShape(g: { faces: number[][]; del: number[]; edges: number[] }, RX: ArrayLike<number>, RY: ArrayLike<number>, sideOf: Int8Array, pp: { pts: number[][]; cum: number[] }) {
+  const n = RX.length;
+  const area = (a: number, b: number, c: number, X: ArrayLike<number>, Y: ArrayLike<number>) => 0.5 * ((X[b] - X[a]) * (Y[c] - Y[a]) - (X[c] - X[a]) * (Y[b] - Y[a]));
+  const T: number[] = [], goal: number[] = [], tAt: number[] = [];
+  // where along the path something straddling it tears (Infinity: it lies on one side and never tears)
+  const at = (...v: number[]) => { if (v.every((i) => sideOf[i] === sideOf[v[0]])) return Infinity; let cx = 0, cy = 0; for (const i of v) { cx += RX[i]; cy += RY[i]; } return nearestOnPath(pp, cx / v.length, cy / v.length).s; };
+  const faces = g.faces.slice(), nb = new Map<number, Set<number>>();
+  const link = (u: number, v: number) => { (nb.get(u) || nb.set(u, new Set()).get(u)!).add(v); };
+  for (let k = 0; k < g.del.length; k += 2) { link(g.del[k], g.del[k + 1]); link(g.del[k + 1], g.del[k]); }
+  for (const [u, su] of nb) for (const v of su) { if (v <= u) continue; for (const w of su) if (w > v && nb.get(v)!.has(w)) faces.push([u, v, w]); }
+  for (const F of faces) {
+    const k = F.length; if (k < 3) continue;
+    let sg = 0; for (let i = 1; i < k - 1; i++) sg += area(F[0], F[i], F[i + 1], RX, RY);
+    sg = sg < 0 ? -1 : 1;
+    // fan from the corner that gives the fattest triangles
+    let best = -Infinity, root = 0;
+    for (let r = 0; r < k; r++) { let mn = Infinity; for (let i = 1; i < k - 1; i++) mn = Math.min(mn, sg * area(F[r], F[(r + i) % k], F[(r + i + 1) % k], RX, RY)); if (mn > best) { best = mn; root = r; } }
+    for (let i = 1; i < k - 1; i++) {
+      const a = F[root], b = F[(root + i) % k], c = F[(root + i + 1) % k];
+      const A0 = sg * area(a, b, c, RX, RY); if (A0 <= 1e-6) continue;
+      if (sg > 0) T.push(a, b, c); else T.push(a, c, b); // stored so the area is positive at rest
+      goal.push(A0 * 0.3); tAt.push(at(a, b, c));
+    }
+  }
+  // lines that must never cross: every drawn line, until it tears
+  const L: number[] = [], lAt: number[] = [];
+  for (let k = 0; k < g.edges.length; k += 2) { L.push(g.edges[k], g.edges[k + 1]); lAt.push(at(g.edges[k], g.edges[k + 1])); }
+  let med = 0; { const ls: number[] = []; for (let k = 0; k < L.length; k += 2) ls.push(Math.hypot(RX[L[k + 1]] - RX[L[k]], RY[L[k + 1]] - RY[L[k]])); ls.sort((a, b) => a - b); med = ls[ls.length >> 1] || 20; }
+  const cs = Math.max(1, med * 1.5), grid = new Map<number, number[]>();
+  const px = new Float64Array(n), py = new Float64Array(n);
+  px.set(RX as any); py.set(RY as any);
+  const cross = (x: Float64Array, y: Float64Array, a: number, b: number, c: number, d: number) => {
+    if (c === a || c === b || d === a || d === b) return false;
+    const ax = x[a], ay = y[a], bx = x[b], by = y[b], cx = x[c], cy = y[c], dx = x[d], dy = y[d];
+    const o1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), o2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+    if (o1 * o2 >= 0) return false;
+    const o3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx), o4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+    return o3 * o4 < 0;
+  };
+  /** Joints of lines that cross one another, at the current positions. */
+  const crossing = (x: Float64Array, y: Float64Array, front: number, out: Set<number>) => {
+    grid.clear();
+    for (let k = 0, e = 0; k < L.length; k += 2, e++) {
+      if (lAt[e] <= front) continue;
+      const a = L[k], b = L[k + 1];
+      const i0 = Math.floor(Math.min(x[a], x[b]) / cs), i1 = Math.floor(Math.max(x[a], x[b]) / cs), j0 = Math.floor(Math.min(y[a], y[b]) / cs), j1 = Math.floor(Math.max(y[a], y[b]) / cs);
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) > 4096) continue; // absurdly stretched; it will break anyway
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const kk = i * 131072 + j; const l = grid.get(kk); if (!l) { grid.set(kk, [e]); continue; } for (const f of l) if (cross(x, y, a, b, L[2 * f], L[2 * f + 1])) out.add(a).add(b).add(L[2 * f]).add(L[2 * f + 1]); l.push(e); }
+    }
+  };
+  const bad = new Set<number>();
+  return {
+    tris: T,
+    /** Forget the last pose and start from this one (it must be untangled). */
+    reset(x: Float64Array, y: Float64Array) { px.set(x); py.set(y); },
+    /** Push folded or squashed triangles back open. */
+    solve(x: Float64Array, y: Float64Array, fixed: Uint8Array, front: number) {
+      for (let it = 0; it < 30; it++) {
+        let nbad = 0;
+        for (let t = 0, q = 0; t < T.length; t += 3, q++) {
+          if (tAt[q] <= front) continue;
+          const a = T[t], b = T[t + 1], c = T[t + 2];
+          const need = goal[q] - area(a, b, c, x, y);
+          if (need <= 0) continue;
+          nbad++;
+          const gax = 0.5 * (y[b] - y[c]), gay = 0.5 * (x[c] - x[b]), gbx = 0.5 * (y[c] - y[a]), gby = 0.5 * (x[a] - x[c]), gcx = 0.5 * (y[a] - y[b]), gcy = 0.5 * (x[b] - x[a]);
+          const wa = fixed[a] ? 0 : 1, wb = fixed[b] ? 0 : 1, wc = fixed[c] ? 0 : 1;
+          const den = wa * (gax * gax + gay * gay) + wb * (gbx * gbx + gby * gby) + wc * (gcx * gcx + gcy * gcy); if (den < 1e-12) continue;
+          const l = need / den;
+          x[a] += wa * l * gax; y[a] += wa * l * gay; x[b] += wb * l * gbx; y[b] += wb * l * gby; x[c] += wc * l * gcx; y[c] += wc * l * gcy;
+        }
+        if (!nbad) break;
+      }
+    },
+    /** Put back every joint that still tangles the mesh, then remember the pose. Returns how many went back. */
+    settle(x: Float64Array, y: Float64Array, front: number) {
+      let back = 0;
+      for (let it = 0; it < 200; it++) {
+        bad.clear();
+        for (let t = 0, q = 0; t < T.length; t += 3, q++) { if (tAt[q] <= front) continue; const a = T[t], b = T[t + 1], c = T[t + 2]; if (area(a, b, c, x, y) <= goal[q] * 0.05) bad.add(a).add(b).add(c); }
+        crossing(x, y, front, bad);
+        let moved = 0;
+        for (const v of bad) if (x[v] !== px[v] || y[v] !== py[v]) { x[v] = px[v]; y[v] = py[v]; moved++; }
+        back += moved;
+        if (!moved) break;
+      }
+      px.set(x); py.set(y);
+      return back;
+    },
+  };
+}
 /** Lines that cross the stretch of path the balls have opened come apart, and so do lines stretched too far.
  *  They reconnect once their ends are back to (almost) their designed length. Uses the current canvas positions. */
-function cutLines(pp: { pts: number[][]; cum: number[] }, front: number) {
-  const AD = S.AD, g = S.G.graph, X = g.X, Y = g.Y, E = g.edges, m = E.length >> 1, brk = Math.max(1.02, P.aBreak);
+function cutLines(pp: { pts: number[][]; cum: number[] }, front: number, tear?: Float64Array) {
+  const AD = S.AD, g = S.G.graph, X = g.X, Y = g.Y, E = g.edges, m = E.length >> 1, brk = Math.max(1.02, P.aBreak), RX = AD.restX, RY = AD.restY;
   const draw = new Float32Array(m * 2), broken = new Set<number>();
   for (let e = 0; e < m; e++) {
     const a = E[2 * e], b = E[2 * e + 1], len = Math.hypot(X[b] - X[a], Y[b] - Y[a]), rest = AD.restLen[e];
-    const cut = len > rest * brk || (len > rest * 1.03 && crossesPath(pp, X[a], Y[a], X[b], Y[b], front));
+    // a line joining the two sides tears once the balls have passed it and its ends have moved apart
+    const torn = tear && tear[e] >= 0 && tear[e] <= front && Math.hypot(X[b] - X[a] - RX[b] + RX[a], Y[b] - Y[a] - RY[b] + RY[a]) > rest * 0.03;
+    const cut = torn || len > rest * brk || (len > rest * 1.03 && crossesPath(pp, X[a], Y[a], X[b], Y[b], front));
     if (cut) broken.add(a < b ? a * 1048576 + b : b * 1048576 + a); else draw[2 * e + 1] = 1;
   }
   AD.draw = draw; AD.broken = broken;
@@ -526,18 +646,18 @@ export function poseAt(t: number) {
       cutLines(pp2, front);
     }
   } else if (mode === 'push') {
-    const { frames, F, T } = pushFrames(), tt = frac(t / loop) * loop;
-    const fr = Math.min(F, (tt / T) * F), f0 = Math.min(F - 1, Math.floor(fr)), u = fr - f0, o0 = f0 * n * 2, o1 = (f0 + 1) * n * 2;
+    const { frames, F, T, ret, K, tear } = pushFrames(), tt = frac(t / loop) * loop;
     // after the pass the mesh holds still, then eases back together over the last part of the loop
-    const back = Math.max(0.05, P.aBack), home = easeInOut(clamp01((tt / loop - (1 - back)) / back));
+    const back = Math.max(0.05, P.aBack), home = clamp01((tt / loop - (1 - back)) / back);
+    const [fs, last, fr] = home > 0 ? [ret, K, home * K] : [frames, F, Math.min(F, (tt / T) * F)];
+    const f0 = Math.min(last - 1, Math.floor(fr)), u = fr - f0, o0 = f0 * n * 2, o1 = (f0 + 1) * n * 2;
     for (let i = 0; i < n; i++) {
-      const sx = frames[o0 + 2 * i] + (frames[o1 + 2 * i] - frames[o0 + 2 * i]) * u, sy = frames[o0 + 2 * i + 1] + (frames[o1 + 2 * i + 1] - frames[o0 + 2 * i + 1]) * u;
-      X[i] = sx + (AD.restX[i] - sx) * home; Y[i] = sy + (AD.restY[i] - sy) * home;
+      X[i] = fs[o0 + 2 * i] + (fs[o1 + 2 * i] - fs[o0 + 2 * i]) * u; Y[i] = fs[o0 + 2 * i + 1] + (fs[o1 + 2 * i + 1] - fs[o0 + 2 * i + 1]) * u;
     }
     const pp = pushPath();
     let front = 0;
     if (tt >= T) front = pp.len; else { for (const bl of ballsAt(tt)) front = Math.max(front, nearestOnPath(pp, bl[0], bl[1]).s); front += P.aBallR * 0.4; }
-    cutLines(pp, front);
+    cutLines(pp, front, tear);
   } else if (mode === 'step') {
     const { w } = weights(), N = Math.max(1, Math.round(P.aBeats)) * cyc, sd = P.aSeed * 7919;
     const fb = (t / loop) * N, k = ((Math.floor(fb) % N) + N) % N, tau = frac(fb);
