@@ -1,6 +1,6 @@
 // Canvas drawing: the artwork (shared by viewport and PNG export) and editor overlays.
 import { S, groupById, withObject, is3D, Obj } from './state';
-import { drawMarkers } from './markers';
+import { drawMarkers, parseSvg } from './markers';
 import { objModel } from './engine';
 import { makeView, project } from './core/space';
 import { AN, pushGuide } from './anim';
@@ -47,6 +47,36 @@ function drawArt(g: CanvasRenderingContext2D) {
   const L = S.L; if (!L) return;
   if (L.cull && P.cullAlpha > 0) { drawLayer(g, L.cull, P.cullAlpha, false); if (P.mkOn) { g.save(); g.globalAlpha = P.cullAlpha; drawMarkers(g, true); g.restore(); } }
   drawLayer(g, L, 1, true);
+  drawBalls(g);
+}
+
+/** The icon inside the push ball, parsed once per SVG and fitted into a unit box around the origin. */
+let iconCache: { txt: string; path: Path2D | null; rule: CanvasFillRule } | null = null;
+function ballIcon() {
+  if (!P.aBallSvg) return null;
+  if (iconCache?.txt !== P.aBallSvg) {
+    const s = parseSvg(P.aBallSvg, P.aBallSvgName || 'icon');
+    let path: Path2D | null = null;
+    if (s) { const k = 1 / Math.max(s.box.w, s.box.h); path = new Path2D(); path.addPath(new Path2D(s.d), new DOMMatrix([k, 0, 0, k, -(s.box.x + s.box.w / 2) * k, -(s.box.y + s.box.h / 2) * k])); }
+    iconCache = { txt: P.aBallSvg, path, rule: s?.rule || 'nonzero' };
+  }
+  return iconCache.path ? iconCache : null;
+}
+/** Push animation: the balls themselves, filled or outlined, with an optional recoloured icon inside. Exported. */
+function drawBalls(g: CanvasRenderingContext2D) {
+  if (!AN.on || P.aMode !== 'push' || !S.AD.ready) return;
+  const ic = ballIcon(), shape = P.aBallShow !== 'none';
+  if (!shape && !ic) return;
+  for (const [bx, by, br] of pushGuide(AN.t).balls) {
+    g.save(); g.globalAlpha = P.aBallAlpha;
+    if (shape) {
+      g.beginPath(); g.arc(bx, by, br, 0, TAU);
+      if (P.aBallShow === 'fill') { g.fillStyle = P.aBallColor; g.fill(); }
+      else { g.lineWidth = P.aBallLine; g.strokeStyle = P.aBallColor; g.beginPath(); g.arc(bx, by, Math.max(0.1, br - P.aBallLine / 2), 0, TAU); g.stroke(); }
+    }
+    if (ic) { const s = br * 2 * P.aBallIconSize; g.translate(bx, by); g.scale(s, s); g.fillStyle = P.aBallIconColor; g.fill(ic.path!, ic.rule); }
+    g.restore();
+  }
 }
 
 /** Flat-shaded preview of a 3D object's model (editor viewport only, never exported). */
@@ -190,7 +220,7 @@ function overlay(g: CanvasRenderingContext2D) {
       const gd = pushGuide(AN.t); g.save(); g.lineWidth = 1.5 * k; g.strokeStyle = 'rgba(13,153,255,.55)'; g.setLineDash([6 * k, 5 * k]);
       g.beginPath(); gd.pts.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.stroke();
       g.setLineDash([]); g.strokeStyle = UI.accent; g.fillStyle = 'rgba(13,153,255,.06)';
-      for (const [bx, by, br] of gd.balls) { g.beginPath(); g.arc(bx, by, br, 0, TAU); g.fill(); g.stroke(); }
+      if (P.aBallShow === 'none') for (const [bx, by, br] of gd.balls) { g.beginPath(); g.arc(bx, by, br, 0, TAU); g.fill(); g.stroke(); } // the guide ring, unless the real ball shows
       g.restore();
     }
     if (dr && dr.kind === 'path') { g.save(); g.lineWidth = 2 * k; g.strokeStyle = UI.accent; g.beginPath(); dr.pts.forEach((q: number[], i: number) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.stroke(); g.restore(); }
