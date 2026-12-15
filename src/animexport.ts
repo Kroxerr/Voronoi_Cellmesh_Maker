@@ -69,10 +69,35 @@ export const canEncodeMP4 = () => typeof VideoEncoder !== 'undefined' && typeof 
 const AVC = ['avc1.640028', 'avc1.640032', 'avc1.640033', 'avc1.640034', 'avc1.64003C', 'avc1.64003D', 'avc1.64003E', 'avc1.4D0028', 'avc1.4D0033', 'avc1.4D0034', 'avc1.42E028', 'avc1.42E033', 'avc1.42E034'];
 async function pickAvc(width: number, height: number, bitrate: number, fps: number) {
   for (const codec of AVC) for (const hw of ['no-preference', 'prefer-software'] as HardwareAcceleration[]) {
-    const cfg: VideoEncoderConfig = { codec, width, height, bitrate, framerate: fps, hardwareAcceleration: hw, avc: { format: 'avc' }, latencyMode: 'quality' };
+    const cfg: VideoEncoderConfig = { codec, width, height, bitrate, framerate: fps, hardwareAcceleration: hw, avc: { format: 'annexb' }, latencyMode: 'quality' };
     try { const r = await VideoEncoder.isConfigSupported(cfg); if (r.supported) return r.config || cfg; } catch { /* try the next one */ }
   }
   return null;
+}
+/** NAL units of an Annex B byte stream (without their start codes). */
+function splitAnnexB(b: Uint8Array) {
+  const out: Uint8Array[] = []; let start = -1;
+  for (let i = 0; i + 2 < b.length; i++) {
+    if (b[i] === 0 && b[i + 1] === 0 && b[i + 2] === 1) {
+      if (start >= 0) { let end = i; while (end > start && b[end - 1] === 0) end--; out.push(b.subarray(start, end)); }
+      start = i + 3; i += 2;
+    }
+  }
+  if (start >= 0 && start < b.length) out.push(b.subarray(start));
+  if (start < 0) {
+    // no start codes: the encoder gave length-prefixed (AVCC) units after all
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    for (let o = 0; o + 4 <= b.length;) { const n = dv.getUint32(o); if (!n || o + 4 + n > b.length) break; out.push(b.subarray(o + 4, o + 4 + n)); o += 4 + n; }
+  }
+  return out.filter((u) => u.length);
+}
+/** AVCDecoderConfigurationRecord (the avcC box payload) from one SPS and one PPS. */
+function avcC(sps: Uint8Array, pps: Uint8Array) {
+  const r = new Uint8Array(11 + sps.length + pps.length), dv = new DataView(r.buffer);
+  r[0] = 1; r[1] = sps[1]; r[2] = sps[2]; r[3] = sps[3]; r[4] = 0xff; r[5] = 0xe1;
+  dv.setUint16(6, sps.length); r.set(sps, 8);
+  r[8 + sps.length] = 1; dv.setUint16(9 + sps.length, pps.length); r.set(pps, 11 + sps.length);
+  return r;
 }
 /** Encode one loop as an MP4 file. Returns a string to show if this browser can't encode at this size. */
 export async function exportMP4(scale: number, progress: (f: number) => void, cancelled: () => boolean): Promise<Blob | string | null> {
@@ -84,8 +109,26 @@ export async function exportMP4(scale: number, progress: (f: number) => void, ca
   const cfg = await pickAvc(c.width, c.height, Math.round(P.aMbps * 1e6), fps);
   if (!cfg) return `This browser can't encode an MP4 at ${c.width} × ${c.height}. Try a smaller scale, or export WebM or PNG frames.`;
   const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: c.width, height: c.height, frameRate: fps }, fastStart: 'in-memory' });
-  let fail: Error | null = null;
-  const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { fail = e as Error; } });
+  let fail: Error | null = null, desc: Uint8Array | null = null, codec = '';
+  // The encoder gives Annex B (start-code) H.264; MP4 wants length-prefixed samples plus an avcC box built from
+  // the SPS and PPS. Doing this here works in every browser: Firefox gives no decoderConfig with its chunks.
+  const output = (chunk: EncodedVideoChunk) => {
+    const buf = new Uint8Array(chunk.byteLength); chunk.copyTo(buf);
+    const nals = splitAnnexB(buf), keep: Uint8Array[] = [];
+    for (const u of nals) {
+      const t = u[0] & 31;
+      if (t === 7 && !desc) { const pps = nals.find((v) => (v[0] & 31) === 8); if (pps) { desc = avcC(u, pps); codec = 'avc1.' + [u[1], u[2], u[3]].map((b) => b.toString(16).padStart(2, '0')).join(''); } }
+      if (t === 7 || t === 8 || t === 9) continue; // parameter sets live in avcC; access unit delimiters aren't needed
+      keep.push(u);
+    }
+    if (!desc) { fail = new Error('the H.264 encoder gave no SPS/PPS'); return; }
+    let n = 0; for (const u of keep) n += 4 + u.length;
+    const out = new Uint8Array(n), dv = new DataView(out.buffer); let o = 0;
+    for (const u of keep) { dv.setUint32(o, u.length); out.set(u, o + 4); o += 4 + u.length; }
+    const meta = { decoderConfig: { codec, codedWidth: c.width, codedHeight: c.height, description: desc, colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } } } as EncodedVideoChunkMetadata;
+    muxer.addVideoChunkRaw(out, chunk.type, chunk.timestamp, chunk.duration ?? Math.round(us), meta);
+  };
+  const enc = new VideoEncoder({ output: (chunk) => { try { output(chunk); } catch (e) { fail = e as Error; } }, error: (e) => { fail = e as Error; } });
   enc.configure(cfg);
   const keep = AN.t;
   try {
