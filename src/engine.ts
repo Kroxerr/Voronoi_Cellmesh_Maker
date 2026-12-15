@@ -7,8 +7,8 @@ import { gradLUT, hexRGB, rgbHex, q4, clamp } from './color';
 import { offsetPoly, cellOps, opsToPath } from './geom';
 import { packRadii } from './core/pack';
 import { Delaunay } from 'd3-delaunay';
-import { getModel, makeView, project, depthBuffer, visibleAt, raycast, closestPoint, Model } from './core/space';
-import { AN, freeze, poseAt } from './anim';
+import { getModel, project, depthBuffer, visibleAt, raycast, closestPoint, Model } from './core/space';
+import { AN, freeze, poseAt, spinDeg, viewNow } from './anim';
 import { imageSampler } from './core/imagemask';
 import { textEdgeFilter } from './text';
 
@@ -75,12 +75,12 @@ function relaxOnSurface(g: any, m: Model) {
 }
 
 /* ================= VIEW (3D) ================= */
-const viewKey = () => [P.oX, P.oY, P.oSize, P.oRx, P.oRy, P.oRz, P.oPersp, P.shape].join(',');
+const viewKey = () => { const a = spinDeg(); return [P.oX, P.oY, P.oSize, P.oRx, P.oRy, P.oRz, P.oPersp, P.shape, a, a ? P.aSpinAxis : ''].join(','); };
 /** Project a 3D object's mesh onto the canvas and decide which points and line pieces the model hides. */
 function computeView() {
   const g = S.G.graph, n = g.X.length, key = viewKey();
   if (S.G.view && S.G.view.key === key) return;
-  const m = objModel(), V = makeView(P), Z = depthBuffer(m, V);
+  const m = objModel(), V = viewNow(), Z = depthBuffer(m, V);
   const vz = new Float64Array(n), k = new Float64Array(n), vis = new Uint8Array(n), o = [0, 0, 0, 0];
   for (let i = 0; i < n; i++) {
     project(V, g.X3[i], g.Y3[i], g.Z3[i], o);
@@ -104,7 +104,7 @@ function computeView() {
     r.push(start, 1, cur);
     runs[e] = r;
   }
-  S.G.view = { key, V, Z, vz, k, vis, runs };
+  S.G.view = { key, V, Z, vz, k, vis, runs, PX: g.X.slice(), PY: g.Y.slice() };
 }
 
 /* ================= LOOK ================= */
@@ -198,7 +198,7 @@ function computeLook() {
     for (let i = 0; i < n; i++) {
       if (!ball(i)) continue;
       let r: number;
-      if (AN.on && AD.rad && AD.rad.length === n) r = AD.rad[i]; // animating: sizes stay as designed
+      if (AN.on && AD.rad && AD.rad.length === n) r = AD.rad[i] * (view && AD.restK ? view.k[i] / AD.restK[i] : 1); // animating: sizes stay as designed (a turning 3D shape keeps its perspective)
       else if (packed) r = packed[i];
       else {
         r = P.cSizeMode === 'tone' ? P.cSize * (img ? 0.1 + 1.4 * img.tone(X[i], Y[i]) : 1) : P.cSizeMode === 'fit' ? Math.min(nnPx(i) || cap, cap) * 0.5 * P.cFit : P.cSizeMode === 'degree' ? P.cSize * persp(i) * Math.sqrt(Math.max(deg[i], 0.5) / avgDeg) : P.cSize * persp(i);
