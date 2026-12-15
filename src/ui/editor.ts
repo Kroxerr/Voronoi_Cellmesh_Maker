@@ -4,7 +4,7 @@ import { textBounds, regenText, moveLoaded } from '../text';
 import { compute, computeAll, invalAll, objModel } from '../engine';
 import { AN, freeze, thaw } from '../anim';
 import { makeView } from '../core/space';
-import { exportWebM, exportPNGZip, canRecordVideo } from '../animexport';
+import { exportWebM, exportMP4, exportPNGZip, canRecordVideo, canEncodeMP4 } from '../animexport';
 import { Delaunay } from 'd3-delaunay';
 import { paintViewport, s2w, w2s, renderPNG, UI } from '../render';
 import { buildSVG } from '../exporter';
@@ -543,27 +543,31 @@ export function mountEditor(root: HTMLElement, files: FileOps) {
     for (const i of del.hull) pts[i].pin = 1;
     inval(LOOK); touch(); updateAnimPanel(); toast(`Pinned ${del.hull.length} points on the outline`);
   };
-  async function runExport(kind: 'video' | 'frames') {
+  async function runExport(kind: 'video' | 'mp4' | 'frames') {
     if (exporting) return;
     if (kind === 'video' && !canRecordVideo()) { toast('This browser can’t record video. Export PNG frames instead.', true); return; }
+    if (kind === 'mp4' && !canEncodeMP4()) { toast('This browser can’t encode MP4. Export WebM or PNG frames instead.', true); return; }
     exporting = true; const wasPlaying = AN.playing; AN.playing = false; setPlayIcon();
     let cancel = false;
-    const bar = h('i'), label = h('span', {}, kind === 'video' ? 'Recording video…' : 'Rendering frames…');
+    const bar = h('i'), label = h('span', {}, kind === 'video' ? 'Recording video…' : kind === 'mp4' ? 'Encoding MP4…' : 'Rendering frames…');
     busy.innerHTML = ''; busy.append(label, h('div', { class: 'pbar' }, bar), h('button', { class: 'btn', type: 'button', onclick: () => { cancel = true; } }, 'Cancel'));
     busy.hidden = false;
     const progress = (f: number) => { bar.style.width = Math.round(f * 100) + '%'; };
     try {
       const scale = P.exportScale, name = `${fileBase()}-loop-${P.aLoop}s-${P.aFps}fps`;
-      const blob = kind === 'video' ? await exportWebM(scale, progress, () => cancel) : await exportPNGZip(scale, fileBase(), progress, () => cancel);
+      const blob = kind === 'video' ? await exportWebM(scale, progress, () => cancel) : kind === 'mp4' ? await exportMP4(scale, progress, () => cancel) : await exportPNGZip(scale, fileBase(), progress, () => cancel);
       busy.hidden = true;
-      if (blob) {
-        const p = await saveAs(name + (kind === 'video' ? '.webm' : '-png.zip'), kind === 'video' ? [{ name: 'WebM video', extensions: ['webm'] }] : [{ name: 'Zip of PNG frames', extensions: ['zip'] }], blob);
+      if (typeof blob === 'string') toast(blob, true);
+      else if (blob) {
+        const [ext, filter] = kind === 'video' ? ['.webm', { name: 'WebM video', extensions: ['webm'] }] : kind === 'mp4' ? ['.mp4', { name: 'MP4 video', extensions: ['mp4'] }] : ['-png.zip', { name: 'Zip of PNG frames', extensions: ['zip'] }];
+        const p = await saveAs(name + ext, [filter as { name: string; extensions: string[] }], blob);
         if (p) toast((isDesktop() ? 'Exported ' : 'Downloaded ') + p.split(/[\\/]/).pop());
       } else toast('Export cancelled');
     } catch (err) { busy.hidden = true; toast('Export failed: ' + (err as Error).message, true); }
     exporting = false; AN.playing = wasPlaying; setPlayIcon(); inval(LOOK, false);
   }
   A.exportVideo = () => runExport('video');
+  A.exportMP4 = () => runExport('mp4');
   A.exportFrames = () => runExport('frames');
 
   /* ---------- actions ---------- */
