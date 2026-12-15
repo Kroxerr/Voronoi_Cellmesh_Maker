@@ -141,6 +141,13 @@ const SCHEMA: { id: string; title: string; closed?: boolean; mode?: string; kind
     { t: 'range', k: 'aBalls', label: 'Balls', min: 1, max: 8, step: 1, dirty: LK, show: () => P.aMode === 'push', title: 'Balls follow each other along the path.' },
     { t: 'range', k: 'aTravel', label: 'Pass time', min: 0.1, max: 0.8, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'push', title: 'Share of the loop the balls take to cross. The mesh then holds still until it returns.' },
     { t: 'range', k: 'aBack', label: 'Return time', min: 0.05, max: 0.7, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'push', title: 'Share of the loop, at the end, in which the joints ease back to where you designed them and the lines reconnect.' },
+    { t: 'select', k: 'aBallShow', label: 'Ball', opts: [['none', 'Hidden'], ['fill', 'Filled'], ['outline', 'Outline']], dirty: LK, show: () => P.aMode === 'push', title: 'Show the pushing balls in the animation and its exports.' },
+    { t: 'color', k: 'aBallColor', label: 'Ball colour', dirty: LK, show: () => P.aMode === 'push' && P.aBallShow !== 'none' },
+    { t: 'range', k: 'aBallLine', label: 'Outline width', min: 0.5, max: 60, step: 0.5, dirty: LK, show: () => P.aMode === 'push' && P.aBallShow === 'outline', title: 'Width of the ball’s outline, in px. It sits inside the ball’s edge.' },
+    { t: 'range', k: 'aBallAlpha', label: 'Ball opacity', min: 0, max: 1, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'push' && (P.aBallShow !== 'none' || !!P.aBallSvg) },
+    { t: 'ballicon', show: () => P.aMode === 'push' },
+    { t: 'color', k: 'aBallIconColor', label: 'Icon colour', dirty: LK, show: () => P.aMode === 'push' && !!P.aBallSvg },
+    { t: 'range', k: 'aBallIconSize', label: 'Icon size', min: 0.05, max: 1.5, step: 0.01, pct: true, dirty: LK, show: () => P.aMode === 'push' && !!P.aBallSvg, title: 'Size of the icon compared with the ball’s width.' },
     { t: 'range', k: 'aBreak', label: 'Break lines at', min: 1.05, max: 5, step: 0.05, unit: '×', dirty: LK, show: () => P.aMode === 'push', title: 'Lines that cross the ball’s path always come apart. Other lines also break when stretched past this multiple of their designed length.' },
     { t: 'check', k: 'aCollide', label: 'Joints bump each other', dirty: LK, show: () => P.aMode === 'push', title: 'Circles (or joints) push each other apart, so pushed points spread out instead of collapsing into one spot.' },
     { t: 'range', k: 'aGap', label: 'Bump gap', min: 0, max: 40, step: 0.5, dirty: LK, show: () => P.aMode === 'push' && P.aCollide, title: 'Space kept between bumping circles, in px.' },
@@ -402,6 +409,18 @@ async function pickMarkShape() {
   const s = parseSvg(f.text!, f.name);
   if (!s) { toast('No filled shapes found in that SVG. Convert strokes and text to outlines first.', true); return; }
   S.markShape = s; P.mkShape = 'custom'; syncInspector(); inval(LOOK); touch();
+}
+/** Push: an SVG icon drawn inside each ball, filled with one colour. */
+async function pickBallIcon() {
+  const f = await pickFile([{ name: 'SVG icon', extensions: ['svg'] }], 'text');
+  if (!f) return;
+  if (!parseSvg(f.text!, f.name)) { toast('No filled shapes found in that SVG. Convert strokes and text to outlines first.', true); return; }
+  P.aBallSvg = f.text!; P.aBallSvgName = f.name; syncInspector(); inval(LOOK); touch();
+}
+function ballIconCtl() {
+  const note = h('p', { class: 'hint' }), rm = h('button', { class: 'btn', type: 'button', onclick: () => { P.aBallSvg = ''; P.aBallSvgName = ''; syncInspector(); inval(LOOK); touch(); } }, 'Remove icon');
+  binds.push(() => { note.innerHTML = P.aBallSvg ? `Icon: <b>${P.aBallSvgName || 'SVG'}</b>. It takes one colour, set below.` : 'Put an icon inside each ball: choose an SVG with filled shapes.'; rm.style.display = P.aBallSvg ? '' : 'none'; });
+  return h('div', { class: 'groups-wrap' }, h('div', { class: 'btns' }, h('button', { class: 'btn', type: 'button', onclick: pickBallIcon }, 'Ball icon SVG…'), rm), note);
 }
 function markShapeCtl() {
   const note = h('p', { class: 'hint' });
@@ -719,6 +738,7 @@ export function buildInspector(root: HTMLElement) {
       else if (it.t === 'textfont') node = textFontCtl();
       else if (it.t === 'tgroup') node = textGroupCtl();
       else if (it.t === 'markshape') node = markShapeCtl();
+      else if (it.t === 'ballicon') node = ballIconCtl();
       else if (it.t === 'presets') node = h('div', { class: 'presets-row' }, ...PRESETS.map((p, i) => h('button', { class: 'btn', type: 'button', 'data-tip': p.tip + '. Keeps your colours.', onclick: () => applyPreset(i) }, p.name)));
       else if (it.t === 'buttons') node = h('div', { class: 'btns' }, ...it.items.map(([l, fn, cls]: any[]) => h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: fn }, l)));
       else if (it.t === 'size') {
